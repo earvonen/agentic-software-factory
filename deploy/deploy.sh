@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# Deploy the agentic software factory from this monorepo.
+#
+# Required environment (export or deploy/.env):
+#   GITHUB_PAT   Raw GitHub PAT for github-mcp (no "Bearer " prefix)
+#   VLLM_URL     OpenAI-compatible vLLM base URL, must end with /v1
+#
+# Usage:
+#   cp deploy/env.example deploy/.env   # edit values
+#   ./deploy/deploy.sh
+#
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+require_oc() {
+  if ! command -v oc >/dev/null 2>&1; then
+    echo "error: oc not found in PATH" >&2
+    exit 1
+  fi
+  if ! oc whoami >/dev/null 2>&1; then
+    echo "error: oc is not logged in" >&2
+    exit 1
+  fi
+}
+
+load_deploy_env() {
+  if [[ -f "${ROOT}/deploy/.env" ]]; then
+    echo "==> Loading ${ROOT}/deploy/.env" >&2
+    set -a
+    # shellcheck source=/dev/null
+    source "${ROOT}/deploy/.env"
+    set +a
+  fi
+}
+
+require_env() {
+  local name="$1"
+  if [[ -z "${!name:-}" ]]; then
+    echo "error: ${name} is required (export it or set it in deploy/.env)" >&2
+    exit 1
+  fi
+}
+
+normalize_vllm_url() {
+  local url="${1%/}"
+  if [[ "${url}" != */v1 ]]; then
+    echo "error: VLLM_URL must end with /v1 (got: ${url})" >&2
+    exit 1
+  fi
+  printf '%s' "${url}"
+}
+
+render_gateway_overlay() {
+  local namespace="$1"
+  local vllm_url="$2"
+  local github_pat="$3"
+  local vllm_api_token="${4:-fake}"
+
+  local tmp
+  tmp="$(mktemp -d)"
+  cp -a "${ROOT}/apps/llama-stack-kube-github/openshift/." "${tmp}/"
+
+  python3 - "${tmp}/configmap-mcp-endpoints.yaml" "${vllm_url}" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+vllm_url = sys.argv[2]
+text = path.read_text()
+lines = []
+replaced = False
+for line in text.splitlines():
+    if line.strip().startswith("VLLM_URL:"):
+        lines.append(f'  VLLM_URL: "{vllm_url}"')
+        replaced = True
+    else:
+        lines.append(line)
+if not replaced:
+    raise SystemExit("VLLM_URL key not found in configmap-mcp-endpoints.yaml")
+path.write_text("\n".join(lines) + "\n")
+PY
+
+  oc create secret generic github-mcp-pat \
+    --namespace="${namespace}" \
+    --from-literal=GITHUB_PERSONAL_ACCESS_TOKEN="${github_pat}" \
+    --dry-run=client -o yaml >"${tmp}/github-mcp-secret.yaml"
+
+  oc create secret generic llamastack-credentials \
+    --namespace="${namespace}" \
+    --from-literal=vllm-api-token="${vllm_api_token}" \
+    --dry-run=client -o yaml >"${tmp}/secret.yaml"
+
+  printf '%s' "${tmp}"
+}
+
+apply_gateway_overlay() {
+  local overlay_dir="$1"
+  local namespace="$2"
+
+  echo "==> Ensuring namespace ${namespace}" >&2
+  oc apply -f "${overlay_dir}/namespace.yaml"
+
+  local fsgroup=""
+  for _ in $(seq 1 30); do
+    fsgroup="$(oc get namespace "${namespace}" -o jsonpath='{.metadata.annotations.openshift\.io/sa\.scc\.uid-range}' 2>/dev/null | cut -d/ -f1)"
+    if [[ -n "${fsgroup}" ]]; then
+      break
+    fi
+    sleep 1
+  done
+
+  if [[ -z "${fsgroup}" ]]; then
+    echo "error: namespace ${namespace} has no openshift.io/sa.scc.uid-range annotation" >&2
+    exit 1
+  fi
+
+  echo "==> Applying AI gateway overlay (github-mcp fsGroup=${fsgroup})" >&2
+  oc kustomize "${overlay_dir}" \
+    | sed "s/^\([[:space:]]*fsGroup:\) [0-9][0-9]*/\1 ${fsgroup}/" \
+    | oc apply -f -
+}
+
+apply_developer_agent() {
+  local namespace="$1"
+  local manifest="${ROOT}/apps/developer-agent/deploy/openshift.yaml"
+  local tmp
+  tmp="$(mktemp)"
+
+  python3 - "${manifest}" "${tmp}" \
+    "${DEVELOPER_GIT_CLONE_URL:-}" \
+    "${DEVELOPER_GIT_BRANCH:-}" \
+    "${DEVELOPER_ISSUE_LABEL:-}" <<'PY'
+import sys
+from pathlib import Path
+
+src, dest = Path(sys.argv[1]), Path(sys.argv[2])
+clone_url, branch, label = sys.argv[3:6]
+text = src.read_text().splitlines()
+out = []
+for line in text:
+    if clone_url and "DEVELOPER_GIT_CLONE_URL:" in line:
+        out.append(f'  DEVELOPER_GIT_CLONE_URL: "{clone_url}"')
+    elif branch and "DEVELOPER_GIT_BRANCH:" in line:
+        out.append(f'  DEVELOPER_GIT_BRANCH: "{branch}"')
+    elif label and "DEVELOPER_ISSUE_LABEL:" in line:
+        out.append(f'  DEVELOPER_ISSUE_LABEL: "{label}"')
+    else:
+        out.append(line)
+dest.write_text("\n".join(out) + "\n")
+PY
+
+  echo "==> Applying Developer agent manifests" >&2
+  oc apply -f "${tmp}" -n "${namespace}"
+  rm -f "${tmp}"
+
+  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    oc set env deployment/developer-agent -n "${namespace}" "GITHUB_TOKEN=${GITHUB_TOKEN}" --containers=developer-agent
+  fi
+}
+
+build_developer_agent_image() {
+  local namespace="$1"
+  local app_dir="${ROOT}/apps/developer-agent"
+
+  echo "==> Building Developer agent image into namespace ${namespace}" >&2
+  oc apply -f "${app_dir}/deploy/imagestream.yaml" -n "${namespace}"
+
+  if ! oc get buildconfig developer-agent -n "${namespace}" >/dev/null 2>&1; then
+    oc new-build --binary \
+      --name=developer-agent \
+      --to=developer-agent:latest \
+      -n "${namespace}" \
+      --strategy=docker
+  fi
+
+  oc patch buildconfig developer-agent -n "${namespace}" --type=merge -p \
+    '{"spec":{"strategy":{"dockerStrategy":{"dockerfilePath":"Containerfile"}}}}'
+
+  oc start-build developer-agent --from-dir="${app_dir}" --follow -n "${namespace}"
+}
+
+load_deploy_env
+require_oc
+
+NAMESPACE="${OPENSHIFT_NAMESPACE:-agentic-demo}"
+GITHUB_PAT="${GITHUB_PAT:-${GITHUB_PERSONAL_ACCESS_TOKEN:-}}"
+VLLM_URL="${VLLM_URL:-}"
+VLLM_API_TOKEN="${VLLM_API_TOKEN:-fake}"
+BUILD_DEVELOPER_AGENT="${BUILD_DEVELOPER_AGENT:-1}"
+
+require_env GITHUB_PAT
+require_env VLLM_URL
+VLLM_URL="$(normalize_vllm_url "${VLLM_URL}")"
+
+echo "==> Deploying agentic software factory to namespace ${NAMESPACE}" >&2
+echo "    VLLM_URL=${VLLM_URL}" >&2
+
+OVERLAY_DIR="$(render_gateway_overlay "${NAMESPACE}" "${VLLM_URL}" "${GITHUB_PAT}" "${VLLM_API_TOKEN}")"
+trap 'rm -rf "${OVERLAY_DIR}"' EXIT
+
+apply_gateway_overlay "${OVERLAY_DIR}" "${NAMESPACE}"
+
+if [[ "${BUILD_DEVELOPER_AGENT}" == "1" ]]; then
+  build_developer_agent_image "${NAMESPACE}"
+else
+  echo "==> Skipping Developer agent image build (BUILD_DEVELOPER_AGENT=${BUILD_DEVELOPER_AGENT})" >&2
+fi
+
+apply_developer_agent "${NAMESPACE}"
+
+echo "==> Deployment complete. Resources in ${NAMESPACE}:" >&2
+oc get deploy,pods,svc,route -n "${NAMESPACE}" 2>/dev/null || true

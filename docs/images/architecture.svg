@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 640" role="img" aria-labelledby="title desc">
+  <title id="title">Agentic software factory architecture</title>
+  <desc id="desc">Scribe alone reads the shared PV from a mounted filesystem. All agents use a central Llama Stack AI gateway for LLM inference and MCP access. Kubernetes MCP supplies Tekton status and application logs. GitHub MCP supplies issues and pull requests.</desc>
+  <defs>
+    <style>
+      .box { fill: #f4f4f5; stroke: #3d3d3d; stroke-width: 1.5; rx: 8; }
+      .platform { fill: #e8f1fb; stroke: #0066cc; stroke-width: 2; rx: 10; }
+      .agent { fill: #fff4e6; stroke: #c45c00; stroke-width: 1.5; rx: 8; }
+      .external { fill: #eef7ee; stroke: #2d6a2d; stroke-width: 1.5; rx: 8; }
+      .label { font: 600 14px sans-serif; fill: #1a1a1a; }
+      .sublabel { font: 12px sans-serif; fill: #444; }
+      .arrow { stroke: #555; stroke-width: 1.5; fill: none; marker-end: url(#arrowhead); }
+      .pvread { stroke: #c45c00; stroke-width: 1.5; fill: none; marker-end: url(#arrowhead); }
+    </style>
+    <marker id="arrowhead" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#555"/>
+    </marker>
+  </defs>
+
+  <rect class="external" x="40" y="40" width="180" height="70"/>
+  <text class="label" x="55" y="68">Browser UI</text>
+  <text class="sublabel" x="55" y="88">writes requirement text</text>
+
+  <rect class="box" x="40" y="150" width="180" height="70"/>
+  <text class="label" x="55" y="178">Shared PV</text>
+  <text class="sublabel" x="55" y="198">plain-text files</text>
+
+  <rect class="agent" x="280" y="40" width="170" height="60"/>
+  <text class="label" x="295" y="75">Scribe agent</text>
+  <text class="sublabel" x="295" y="92">only PV filesystem read</text>
+
+  <rect class="agent" x="280" y="130" width="170" height="60"/>
+  <text class="label" x="295" y="165">Developer agent</text>
+
+  <rect class="agent" x="280" y="220" width="170" height="60"/>
+  <text class="label" x="295" y="255">Review agent</text>
+
+  <rect class="agent" x="280" y="310" width="170" height="60"/>
+  <text class="label" x="295" y="345">Fixer agent</text>
+
+  <rect class="agent" x="280" y="400" width="170" height="60"/>
+  <text class="label" x="295" y="435">Rummager agent</text>
+
+  <rect class="platform" x="520" y="110" width="260" height="240"/>
+  <text class="label" x="535" y="140">AI gateway (Llama Stack)</text>
+  <text class="sublabel" x="535" y="162">single contact for all agents</text>
+  <text class="sublabel" x="535" y="182">LLM abstraction via vLLM (/v1)</text>
+  <text class="sublabel" x="535" y="202">MCP: GitHub + Kubernetes</text>
+  <text class="sublabel" x="535" y="222">logs and Tekton via K8s MCP</text>
+  <text class="sublabel" x="535" y="242">apps/llama-stack-kube-github</text>
+
+  <rect class="external" x="860" y="40" width="220" height="70"/>
+  <text class="label" x="875" y="68">GitHub</text>
+  <text class="sublabel" x="875" y="88">issues and pull requests</text>
+
+  <rect class="box" x="860" y="150" width="220" height="70"/>
+  <text class="label" x="875" y="178">Screensaver demo app</text>
+  <text class="sublabel" x="875" y="198">visual demo workload</text>
+
+  <rect class="box" x="860" y="280" width="220" height="70"/>
+  <text class="label" x="875" y="308">Tekton Pipelines</text>
+  <text class="sublabel" x="875" y="328">via Kubernetes MCP</text>
+
+  <rect class="box" x="860" y="410" width="220" height="70"/>
+  <text class="label" x="875" y="438">Application logs</text>
+  <text class="sublabel" x="875" y="458">via Kubernetes MCP</text>
+
+  <path class="arrow" d="M130 110 L130 150"/>
+  <path class="pvread" d="M220 175 L295 100"/>
+  <path class="arrow" d="M450 70 L520 150"/>
+  <path class="arrow" d="M450 160 L520 170"/>
+  <path class="arrow" d="M450 250 L520 190"/>
+  <path class="arrow" d="M450 340 L520 210"/>
+  <path class="arrow" d="M450 430 L520 230"/>
+  <path class="arrow" d="M780 160 L860 75"/>
+  <path class="arrow" d="M780 200 L860 185"/>
+  <path class="arrow" d="M780 220 L860 315"/>
+  <path class="arrow" d="M780 250 L860 445"/>
+</svg>

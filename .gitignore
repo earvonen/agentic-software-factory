@@ -1,0 +1,8 @@
+_ref_*/
+.DS_Store
+*.pyc
+__pycache__/
+.venv/
+.env
+.env.*
+deploy/.env

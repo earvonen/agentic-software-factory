@@ -1,0 +1,33 @@
+version: 2
+distro_name: starter
+# Inference: in-cluster vLLM serving your MiniMax (or other) weights — OpenAI-compatible /v1 on vLLM.
+apis:
+- inference
+- tool_runtime
+providers:
+  inference:
+  - provider_id: vllm
+    provider_type: remote::vllm
+    config:
+      base_url: ${env.VLLM_URL:=}
+      max_tokens: ${env.VLLM_MAX_TOKENS:=4096}
+      # vLLM often ignores this; "fake" is enough when no auth is configured.
+      api_token: ${env.VLLM_API_TOKEN:=fake}
+      tls_verify: ${env.VLLM_TLS_VERIFY:=true}
+  tool_runtime:
+  - provider_id: model-context-protocol
+    provider_type: remote::model-context-protocol
+# Connectors populate the Connectors API (GET /v1beta/connectors, …/tools on 0.7.x).
+# Agents in this factory use that API directly; separate tool group registration is not required.
+connectors:
+- connector_type: mcp
+  connector_id: github
+  url: ${env.MCP_GITHUB_SSE_URL:=}
+- connector_type: mcp
+  connector_id: openshift
+  url: ${env.MCP_OPENSHIFT_SSE_URL:=}
+# Chat/completions "model" must be the stack id: vllm/<vLLM model id>.
+# vLLM's id is whatever /v1/models returns (often --served-model-name or the HF repo id).
+# Confirm with: curl -sS "http://<vllm-host>:<port>/v1/models" from a pod or port-forward.
+# Omit registered_resources.models to let the stack discover models from vLLM at startup
+# (avoids registry conflicts when you change the served model on vLLM).
