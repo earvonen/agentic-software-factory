@@ -5,7 +5,7 @@
 #   GITHUB_PAT   Raw GitHub PAT for github-mcp (no "Bearer " prefix)
 #   VLLM_URL     OpenAI-compatible vLLM base URL, must end with /v1
 #
-# Deploys: AI gateway, shared requirements PVC, spec collector, developer agent.
+# Deploys: AI gateway, shared requirements PVC, spec collector, scribe agent, developer agent.
 #
 # Usage:
 #   cp deploy/env.example deploy/.env   # edit values
@@ -161,6 +161,65 @@ apply_spec_collector() {
   oc apply -f "${deploy_dir}/route.yaml" -n "${namespace}"
 }
 
+apply_scribe_agent() {
+  local namespace="$1"
+  local manifest="${ROOT}/apps/scribe-agent/deploy/openshift.yaml"
+  local tmp
+  tmp="$(mktemp)"
+
+  python3 - "${manifest}" "${tmp}" \
+    "${SCRIBE_GIT_CLONE_URL:-${DEVELOPER_GIT_CLONE_URL:-}}" \
+    "${SCRIBE_GIT_BRANCH:-${DEVELOPER_GIT_BRANCH:-}}" \
+    "${SCRIBE_AGENT_IMPLEMENTATION_LABEL:-}" <<'PY'
+import sys
+from pathlib import Path
+
+src, dest = Path(sys.argv[1]), Path(sys.argv[2])
+clone_url, branch, label = sys.argv[3:6]
+text = src.read_text().splitlines()
+out = []
+for line in text:
+    if clone_url and "SCRIBE_GIT_CLONE_URL:" in line:
+        out.append(f'  SCRIBE_GIT_CLONE_URL: "{clone_url}"')
+    elif branch and "SCRIBE_GIT_BRANCH:" in line:
+        out.append(f'  SCRIBE_GIT_BRANCH: "{branch}"')
+    elif label and "SCRIBE_AGENT_IMPLEMENTATION_LABEL:" in line:
+        out.append(f'  SCRIBE_AGENT_IMPLEMENTATION_LABEL: "{label}"')
+    else:
+        out.append(line)
+dest.write_text("\n".join(out) + "\n")
+PY
+
+  echo "==> Applying Scribe agent manifests" >&2
+  oc apply -f "${tmp}" -n "${namespace}"
+  rm -f "${tmp}"
+
+  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    oc set env deployment/scribe-agent -n "${namespace}" "GITHUB_TOKEN=${GITHUB_TOKEN}" --containers=scribe-agent
+  fi
+}
+
+build_scribe_agent_image() {
+  local namespace="$1"
+  local app_dir="${ROOT}/apps/scribe-agent"
+
+  echo "==> Building Scribe agent image into namespace ${namespace}" >&2
+  oc apply -f "${app_dir}/deploy/imagestream.yaml" -n "${namespace}"
+
+  if ! oc get buildconfig scribe-agent -n "${namespace}" >/dev/null 2>&1; then
+    oc new-build --binary \
+      --name=scribe-agent \
+      --to=scribe-agent:latest \
+      -n "${namespace}" \
+      --strategy=docker
+  fi
+
+  oc patch buildconfig scribe-agent -n "${namespace}" --type=merge -p \
+    '{"spec":{"strategy":{"dockerStrategy":{"dockerfilePath":"Containerfile"}}}}'
+
+  oc start-build scribe-agent --from-dir="${app_dir}" --follow -n "${namespace}"
+}
+
 apply_developer_agent() {
   local namespace="$1"
   local manifest="${ROOT}/apps/developer-agent/deploy/openshift.yaml"
@@ -229,6 +288,7 @@ VLLM_URL="${VLLM_URL:-}"
 VLLM_API_TOKEN="${VLLM_API_TOKEN:-fake}"
 BUILD_DEVELOPER_AGENT="${BUILD_DEVELOPER_AGENT:-1}"
 BUILD_SPEC_COLLECTOR="${BUILD_SPEC_COLLECTOR:-1}"
+BUILD_SCRIBE_AGENT="${BUILD_SCRIBE_AGENT:-1}"
 
 require_env GITHUB_PAT
 require_env VLLM_URL
@@ -258,6 +318,14 @@ else
 fi
 
 apply_spec_collector "${NAMESPACE}"
+
+if [[ "${BUILD_SCRIBE_AGENT}" == "1" ]]; then
+  build_scribe_agent_image "${NAMESPACE}"
+else
+  echo "==> Skipping Scribe agent image build (BUILD_SCRIBE_AGENT=${BUILD_SCRIBE_AGENT})" >&2
+fi
+
+apply_scribe_agent "${NAMESPACE}"
 
 if [[ "${BUILD_DEVELOPER_AGENT}" == "1" ]]; then
   build_developer_agent_image "${NAMESPACE}"

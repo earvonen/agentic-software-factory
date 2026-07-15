@@ -138,9 +138,12 @@ Before running the install script, ensure you have:
    | `VLLM_API_TOKEN` | No | vLLM bearer token if enforced (default `fake`) |
    | `BUILD_DEVELOPER_AGENT` | No | Build and push Developer image from `apps/developer-agent` (default `1`) |
    | `BUILD_SPEC_COLLECTOR` | No | Build and push Spec collector image from `apps/spec-collector` (default `1`) |
+   | `BUILD_SCRIBE_AGENT` | No | Build and push Scribe agent image from `apps/scribe-agent` (default `1`) |
    | `DEVELOPER_GIT_CLONE_URL` | No | Override target repo in Developer agent ConfigMap |
    | `DEVELOPER_GIT_BRANCH` | No | Override target branch |
    | `DEVELOPER_ISSUE_LABEL` | No | Override issue label filter |
+   | `SCRIBE_GIT_CLONE_URL` | No | Override Scribe target repo (defaults to `DEVELOPER_GIT_CLONE_URL`) |
+   | `SCRIBE_GIT_BRANCH` | No | Override Scribe target branch (defaults to `DEVELOPER_GIT_BRANCH`) |
 
 3. Deploy the stack:
 
@@ -149,7 +152,7 @@ Before running the install script, ensure you have:
    ./deploy/deploy.sh
    ```
 
-   The deploy script applies the AI gateway (Llama Stack + MCP servers; MCP connectors come from `config.yaml`) with your `GITHUB_PAT` and `VLLM_URL`, provisions the shared requirements PVC, builds and deploys the **spec collector** (unless `BUILD_SPEC_COLLECTOR=0`), builds the Developer agent image (unless `BUILD_DEVELOPER_AGENT=0`), and applies the Developer agent.
+   The deploy script applies the AI gateway (Llama Stack + MCP servers; MCP connectors come from `config.yaml`) with your `GITHUB_PAT` and `VLLM_URL`, provisions the shared requirements PVC, builds and deploys the **spec collector** (unless `BUILD_SPEC_COLLECTOR=0`), builds and deploys the **Scribe** agent (unless `BUILD_SCRIBE_AGENT=0`), builds the Developer agent image (unless `BUILD_DEVELOPER_AGENT=0`), and applies the Developer agent.
 
 ### Validating the deployment
 
@@ -166,7 +169,7 @@ Before running the install script, ensure you have:
    oc get route spec-collector -n agentic-demo -o jsonpath='{.spec.host}{"\n"}'
    ```
 
-   Type text in the UI and click **Save specification**. Confirm a `spec-*.txt` file appears on the shared PVC (once the **Scribe** agent is deployed, it will create GitHub issues from those files).
+   Type text in the UI and click **Save specification**. Confirm the **Scribe** agent creates GitHub issues from that file (check `oc logs -l app=scribe-agent -n agentic-demo`).
 
 3. Label an issue for the Developer agent and confirm a pull request appears on the configured repository.
 
@@ -203,7 +206,7 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 │   ├── llama-stack-kube-github/   # AI gateway: Llama Stack + vLLM + GitHub/K8s MCP
 │   ├── developer-agent/           # Developer agent (issue → PR)
 │   ├── spec-collector/            # Requirement capture UI → shared PVC
-│   ├── scribe-agent/              # (planned) PV text → GitHub issues
+│   ├── scribe-agent/              # PV text → GitHub issues
 │   ├── review-agent/              # (planned) PR review and merge
 │   ├── fixer-agent/               # (planned) Tekton failure → fix PR
 │   ├── rummager-agent/            # (planned) log errors → GitHub issues

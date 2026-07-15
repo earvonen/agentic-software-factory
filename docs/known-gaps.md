@@ -8,21 +8,31 @@ The Developer agent (`apps/developer-agent/`) does not yet match the factory rul
 
 | Gap | Location | Fix direction |
 |-----|----------|---------------|
-| **Git clone reads GitHub directly** | `main.py` → `git_repo.clone_repository()` | Remove git clone; fetch repo content via GitHub MCP through the gateway |
+| **Git clone reads GitHub directly** | `main.py` → `git_repo.clone_repository()` (Developer + Scribe) | Remove git clone; fetch repo content via GitHub MCP through the gateway |
 | **Git push writes GitHub directly** | `main.py` → `git_repo.commit_branch_and_push()` when `GITHUB_TOKEN` is set | Remove git push; publish branches and files via GitHub MCP through the gateway |
-| **MCP tool calls bypass Llama Stack on 0.7.x** | `connector_tools.invoke_mcp_on_connector()` POSTs to `github-mcp` directly (chat-loop tools, PR creation) | Route remaining invokes through Responses API MCP tools |
-| ~~**Poll bypasses Llama Stack**~~ | ~~poll called github-mcp directly~~ | **Fixed:** poll uses `POST /v1/responses` with MCP tool config; Llama Stack executes `list_issues` against `github-mcp` |
+| **MCP tool calls bypass Llama Stack on 0.7.x** | `connector_tools.invoke_mcp_on_connector()` POSTs to `github-mcp` directly (chat-loop tools, PR/issue creation) | Route remaining invokes through Responses API MCP tools |
+| ~~**Poll bypasses Llama Stack**~~ | ~~Developer poll called github-mcp directly~~ | **Fixed:** Developer poll uses `POST /v1/responses` with MCP tool config |
 | **Stale README** | `apps/developer-agent/README.md` claims `tool_runtime.invoke_tool` and git-only token scope | Update after code changes; align with root `README.md` gateway model |
 
 **Audit date:** 2026-07-15  
 **Target stack:** Llama Stack 0.7.x on OpenShift AI 3.4
 
+## Scribe agent — gateway compliance (partial)
+
+Scribe (`apps/scribe-agent/`) reads the shared PVC at `/app/specs` (correct factory pattern). GitHub issue creation uses gateway connectors on 0.7.x; the research chat loop still uses client-side MCP routing.
+
+| Gap | Location | Fix direction |
+|-----|----------|---------------|
+| **Git clone reads GitHub directly** | `git_repo.clone_repository()` for README context | Same as Developer — GitHub MCP through gateway |
+| **Issue create via direct MCP POST** | `connector_tools.invoke_mcp_on_connector()` on 0.7.x | Migrate to Responses API MCP tools |
+| **Chat loop uses client-side MCP** | `llama_tools.run_tool_assisted_fix()` | Align with gateway Responses API when available for multi-turn research |
+
 ## Quickstart publication (ongoing)
 
-See root `README.md` and [rh-ai-quickstart CONTRIBUTING](https://github.com/rh-ai-quickstart/ai-quickstart-contrib/blob/main/CONTRIBUTING.md). Outstanding blockers include missing agents (Scribe, Review, Fixer, Rummager), screensaver demo, end-to-end validation with Scribe, and “See it in action” demo assets.
+See root `README.md` and [rh-ai-quickstart CONTRIBUTING](https://github.com/rh-ai-quickstart/ai-quickstart-contrib/blob/main/CONTRIBUTING.md). Outstanding blockers include missing agents (Review, Fixer, Rummager), screensaver demo, end-to-end validation, and “See it in action” demo assets.
 
 | Item | Status |
 |------|--------|
 | **Spec collector** (`apps/spec-collector/`) | Implemented; deploy via `deploy/deploy.sh` + `factory-requirements` PVC |
-| **Scribe agent** | Not implemented; reads `spec-*.txt` from shared PVC |
-| **Unified deploy** | Gateway + spec collector + Developer; other agents not yet wired |
+| **Scribe agent** (`apps/scribe-agent/`) | Implemented; reads shared PVC, creates GitHub issues via gateway |
+| **Unified deploy** | Gateway + spec collector + Scribe + Developer |

@@ -19,6 +19,16 @@ LOCAL_TOOL_NAMES = frozenset(
     }
 )
 
+# MCP tools that let the model wander to other repos or create new ones.
+BLOCKED_MCP_TOOLS = frozenset(
+    {
+        "search_repositories",
+        "create_repository",
+        "fork_repository",
+        "get_me",
+    }
+)
+
 
 def _flatten_mcp_content_to_text(result: Any) -> str:
     """
@@ -190,7 +200,34 @@ def collect_mcp_tool_definitions(
     tool_group_ids: list[str],
 ) -> tuple[list[Any], dict[str, str]]:
     """Returns tool defs for chat and a map tool_name -> connector/group id for invoke routing."""
-    return collect_mcp_tools(client, tool_group_ids)
+    all_defs, name_to_route = collect_mcp_tools(client, tool_group_ids)
+    filtered: list[Any] = []
+    filtered_route: dict[str, str] = {}
+    for td in all_defs:
+        name = getattr(td, "name", None) or (td.get("name") if isinstance(td, dict) else None)
+        if not name or name in BLOCKED_MCP_TOOLS:
+            if name in BLOCKED_MCP_TOOLS:
+                logger.info("Excluding MCP tool %r (not allowed for Developer repo scope)", name)
+            continue
+        filtered.append(td)
+        if name in name_to_route:
+            filtered_route[name] = name_to_route[name]
+    return filtered, filtered_route
+
+
+def _scope_github_mcp_args(
+    tool_name: str,
+    args: dict[str, Any],
+    owner: str | None,
+    repo: str | None,
+) -> dict[str, Any]:
+    """Force configured owner/repo on GitHub MCP calls so the model cannot target another repository."""
+    if not owner or not repo or tool_name in LOCAL_TOOL_NAMES:
+        return args
+    out = dict(args)
+    out["owner"] = owner
+    out["repo"] = repo
+    return out
 
 
 def _assistant_to_message_dict(msg: Any) -> dict[str, Any]:
@@ -231,6 +268,8 @@ def run_tool_assisted_fix(
     user_prompt: str,
     max_iterations: int,
     *,
+    github_owner: str | None = None,
+    github_repo: str | None = None,
     max_tool_output_chars: int = 30000,
     max_chat_history_chars: int = 350000,
     max_context_retries: int = 1,
@@ -381,10 +420,19 @@ def run_tool_assisted_fix(
                     result_text = f"unknown tool {fname!r} (not in MCP tool groups)"
                 else:
                     try:
+                        scoped_args = _scope_github_mcp_args(fname, args, github_owner, github_repo)
+                        if scoped_args != args:
+                            logger.info(
+                                "Scoped MCP tool %r to repository %s/%s (model sent %s)",
+                                fname,
+                                github_owner,
+                                github_repo,
+                                args,
+                            )
                         inv = invoke_tool(
                             client,
                             fname,
-                            args,
+                            scoped_args,
                             connector_id=tg,
                             connectors=connectors,
                         )

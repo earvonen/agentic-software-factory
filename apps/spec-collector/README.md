@@ -64,7 +64,7 @@ oc get route spec-collector -n agentic-demo -o jsonpath='{.spec.host}{"\n"}'
 | Consumer | Access |
 |----------|--------|
 | **Spec collector** | Writes `*.txt` to PVC mount `/app/specs` |
-| **Scribe agent** (planned) | Reads `*.txt` from the same PVC (e.g. `/app/specs` or `/requirements/inbox`) |
+| **Scribe agent** (`apps/scribe-agent/`) | Reads `spec-*.txt` from shared PVC at `/app/specs`; state under `.scribe/` |
 
 No list/download HTTP API is exposed for agents — integration is **filesystem-only**, per factory architecture.
 

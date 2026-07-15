@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import logging
+import re
 import shutil
 import sys
 import time
@@ -31,20 +33,23 @@ from developer_agent.state_store import StateStore
 
 logger = logging.getLogger(__name__)
 
-SYSTEM_PROMPT = """You are an expert software engineer running inside **Developer**, an automated coding agent.
+def build_system_prompt(owner: str, repo: str, branch: str) -> str:
+    return f"""You are an expert software engineer running inside **Developer**, an automated coding agent.
 
-You are given a **GitHub issue** (title and body) that describes a task for the repository, and a **local Git
-clone** checked out on the branch named in the user message (`DEVELOPER_GIT_BRANCH`). Your goals:
+You are given a **GitHub issue** for repository **`{owner}/{repo}`** (branch **`{branch}`**). A **local Git
+clone** of that repository on branch **`{branch}`** is available under workspace tools.
 
+**Repository scope (mandatory):** You may **only** read or modify **`{owner}/{repo}`**. Every GitHub MCP tool call
+must use `owner="{owner}"` and `repo="{repo}"`. Do **not** search for other repositories, fork, or create repos.
+Local edits belong in the provided clone only.
+
+Your goals:
 1. Understand the task from the issue. Ask yourself what code or documentation changes are needed.
-2. Use **GitHub MCP tools** when helpful (browse, search, commits). The workspace is already a clone of the
-   configured branch; use `workspace_list_files`, `workspace_read_file`, and `workspace_write_file` under
-   that clone for local edits.
+2. Use **GitHub MCP tools** only for **`{owner}/{repo}`** when you need context beyond the clone. Use
+   `workspace_list_files`, `workspace_read_file`, and `workspace_write_file` under the clone for local edits.
 3. Implement the task with **minimal, correct changes**—prefer small, reviewable diffs.
-4. When work is ready, use **GitHub MCP tools** to publish: create a branch, push, and open a **pull request**.
-   The PR **base** (merge target) must be **exactly** the branch named in the user message—the same as
-   `DEVELOPER_GIT_BRANCH` / the local clone. Do not target `main` or the repo default unless that branch name
-   was explicitly given.
+4. When work is ready, publish changes to **`{owner}/{repo}`**: create a branch, push, and open a **pull request**.
+   The PR **base** (merge target) must be **`{branch}`**—not `main` unless `{branch}` is literally `main`.
 
 If a **Kubernetes MCP** tool group is present, ignore it unless the issue explicitly requires cluster work.
 
@@ -127,6 +132,15 @@ def _resolve_model_id(client: LlamaStackClient, configured: str | None) -> str:
     return mid
 
 
+def _issue_matches_repo(issue: GitHubIssue, owner: str, repo: str) -> bool:
+    if not issue.html_url:
+        return True
+    m = re.search(r"github\.com/([^/]+)/([^/]+)/issues/", issue.html_url, re.I)
+    if not m:
+        return True
+    return m.group(1).lower() == owner.lower() and m.group(2).lower() == repo.lower()
+
+
 def _issue_workspace_key(issue: GitHubIssue) -> str:
     return str(issue.number)
 
@@ -138,12 +152,15 @@ def _build_user_prompt(
     branch_hint: str,
     base_branch: str,
     issue_label: str,
+    owner: str,
+    repo: str,
 ) -> str:
     body = (issue.body or "").strip() or "(no description provided)"
     return f"""## GitHub issue
 
 - **Number:** #{issue.number}
 - **URL:** {issue.html_url}
+- **Repository (mandatory):** `{owner}/{repo}`
 - **Filter label:** `{issue_label}`
 
 ### Title
@@ -155,16 +172,18 @@ def _build_user_prompt(
 ## Local repository
 Path on disk: `{repo_path}`
 Configured branch (checkout + **PR base**, same branch): **`{base_branch}`**
+Clone URL owner/repo: **`{owner}/{repo}`** — do not use any other GitHub owner or repository.
 
 Recent commits:
 ```
 {git_summary}
 ```
 
-Use **GitHub MCP** when you need context beyond the clone. Use workspace tools for edits under the clone.
+Use **GitHub MCP** only for `{owner}/{repo}` when you need context beyond the clone. Use workspace tools for
+edits under the clone.
 
-When your changes are ready, open a pull request with suggested head branch name `{branch_hint}`.
-The PR **base** **must** be **`{base_branch}`**—not `main` unless `{base_branch}` is literally `main`.
+When your changes are ready, open a pull request on **`{owner}/{repo}`** with suggested head branch name
+`{branch_hint}`. The PR **base** **must** be **`{base_branch}`**.
 
 In the PR description, **reference issue #{issue.number}** (e.g. `Fixes #{issue.number}` or `Closes #{issue.number}`
 if appropriate, otherwise explain how the change addresses the issue and link #{issue.number}).
@@ -215,12 +234,16 @@ def process_github_issue(
         branch_hint,
         settings.git_branch,
         settings.issue_label,
+        src.owner,
+        src.repo,
     )
 
     logger.info(
-        "Invoking Llama Stack (model=%s) for issue #%s (key %s)",
+        "Invoking Llama Stack (model=%s) for issue #%s on %s/%s (key %s)",
         model_id,
         issue.number,
+        src.owner,
+        src.repo,
         issue_key,
     )
     try:
@@ -229,9 +252,11 @@ def process_github_issue(
             model_id=model_id,
             tool_group_ids=settings.tool_group_id_list,
             repo_root=ws,
-            system_prompt=SYSTEM_PROMPT,
+            system_prompt=build_system_prompt(src.owner, src.repo, settings.git_branch),
             user_prompt=user_prompt,
             max_iterations=settings.max_llm_iterations,
+            github_owner=src.owner,
+            github_repo=src.repo,
             max_tool_output_chars=settings.max_tool_output_chars,
             max_chat_history_chars=settings.max_chat_history_chars,
             max_context_retries=settings.max_context_retries,
@@ -366,7 +391,22 @@ def run_forever(settings: Settings, state: StateStore) -> None:
                 i
                 for i in issues
                 if not state.is_issue_processed(_issue_workspace_key(i))
+                and _issue_matches_repo(i, src.owner, src.repo)
             ]
+            skipped = [
+                i
+                for i in issues
+                if not state.is_issue_processed(_issue_workspace_key(i))
+                and not _issue_matches_repo(i, src.owner, src.repo)
+            ]
+            for issue in skipped:
+                logger.warning(
+                    "Skipping issue #%s: repository does not match configured %s/%s (url=%s)",
+                    issue.number,
+                    src.owner,
+                    src.repo,
+                    issue.html_url,
+                )
             if pending:
                 logger.info(
                     "Poll: %s open issue(s) with label %r on %s/%s (%s already processed); "

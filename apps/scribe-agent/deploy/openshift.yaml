@@ -1,0 +1,84 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: scribe-agent
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: scribe-agent-config
+data:
+  SCRIBE_WATCH_DIRECTORY: "/app/specs"
+  SCRIBE_GIT_CLONE_URL: "https://github.com/earvonen/redhat-screensaver.git"
+  SCRIBE_GIT_BRANCH: "test"
+  SCRIBE_POLL_INTERVAL_SECONDS: "30"
+  SCRIBE_STATE_FILE: "/app/specs/.scribe/state.json"
+  SCRIBE_WORKSPACE_ROOT: "/app/specs/.scribe/workspaces"
+  LLAMA_STACK_BASE_URL: "http://llamastack-service:8321"
+  SCRIBE_TOOL_GROUP_IDS: "mcp-github"
+  SCRIBE_AGENT_IMPLEMENTATION_LABEL: "agent"
+  # SCRIBE_MCP_CREATE_ISSUE_TOOL: "issue_write"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scribe-agent
+  labels:
+    app: scribe-agent
+  annotations:
+    image.openshift.io/triggers: |-
+      [
+        {
+          "from": {
+            "kind": "ImageStreamTag",
+            "name": "scribe-agent:latest"
+          },
+          "fieldPath": "spec.template.spec.containers[?(@.name==\"scribe-agent\")].image",
+          "paused": false
+        }
+      ]
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: scribe-agent
+  template:
+    metadata:
+      labels:
+        app: scribe-agent
+    spec:
+      serviceAccountName: scribe-agent
+      containers:
+        - name: scribe-agent
+          image: image-registry.openshift-image-registry.svc:5000/agentic-demo/scribe-agent:latest
+          imagePullPolicy: Always
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          envFrom:
+            - configMapRef:
+                name: scribe-agent-config
+          env:
+            - name: HOME
+              value: /app/specs/.scribe
+            # Optional: GITHUB_TOKEN for private HTTPS git clone (not GitHub REST)
+            # - name: GITHUB_TOKEN
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: scribe-agent-github
+            #       key: token
+          volumeMounts:
+            - name: requirements
+              mountPath: /app/specs
+          resources:
+            requests:
+              cpu: "100m"
+              memory: 256Mi
+            limits:
+              memory: 2Gi
+      volumes:
+        - name: requirements
+          persistentVolumeClaim:
+            claimName: factory-requirements
