@@ -319,6 +319,7 @@ def process_github_issue(
                 pr_url = create_pull_request_via_mcp(
                     client,
                     settings,
+                    model_id,
                     owner=src.owner,
                     repo=src.repo,
                     title=pr_title,

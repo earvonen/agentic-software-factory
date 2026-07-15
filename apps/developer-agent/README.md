@@ -1,16 +1,16 @@
 # Developer (developer-agent)
 
-**Developer** is a Python service that **polls for GitHub issues** on the repository configured in its **ConfigMap** (or environment), filtered by a **label** and **interval**. Listing issues and **opening pull requests** go **only through your GitHub MCP server**, using Llama Stack’s **`tool_runtime.invoke_tool`** (no direct `api.github.com` calls from this app).
+**Developer** is a Python service that **polls for GitHub issues** on the repository configured in its **ConfigMap** (or environment), filtered by a **label** and **interval**. **Listing issues** and **opening pull requests** use Llama Stack’s **Responses API** (`POST /v1/responses`) with GitHub MCP tools so the gateway executes MCP server-side (no direct `api.github.com` calls from this app).
 
 The model then implements the task in a **local git clone** (branch = **`DEVELOPER_GIT_BRANCH`**). After the run, the agent can **commit and push** over **git** when **`GITHUB_TOKEN`** is set; the **PR** is created with the configured **MCP** tool, not the GitHub REST API.
 
 ## Flow
 
-1. Every **`DEVELOPER_POLL_INTERVAL_SECONDS`**, invokes MCP tool **`DEVELOPER_MCP_LIST_ISSUES_TOOL`** (default `list_issues`) with owner/repo/label/state, parses the JSON/text response, and keeps issues that look like GitHub issues (not pull requests).
+1. Every **`DEVELOPER_POLL_INTERVAL_SECONDS`**, uses **`POST /v1/responses`** with MCP tool **`DEVELOPER_MCP_LIST_ISSUES_TOOL`** (default `list_issues`) with owner/repo/label/state, parses the JSON/text response, and keeps issues that look like GitHub issues (not pull requests).
 2. **Skips** issues already in **`DEVELOPER_STATE_FILE`** under `processed_issues`.
 3. **Clones** via **git** using **`DEVELOPER_GIT_CLONE_URL`** at **`DEVELOPER_GIT_BRANCH`** (`GITHUB_TOKEN` optional for private HTTPS clone).
 4. Runs the **Llama Stack** model with MCP + workspace tools; the model should use **GitHub MCP** for anything that needs GitHub’s API.
-5. If **`GITHUB_TOKEN`** is set and **`DEVELOPER_DRY_RUN_NO_PR`** is false: **commit + push** the feature branch, then call MCP tool **`DEVELOPER_MCP_CREATE_PULL_REQUEST_TOOL`** (default `create_pull_request`) to open the PR (**base** = **`DEVELOPER_GIT_BRANCH`**). Optional **`DEVELOPER_MCP_*_EXTRA_JSON`** merges extra kwargs for your MCP server’s schema.
+5. If **`GITHUB_TOKEN`** is set and **`DEVELOPER_DRY_RUN_NO_PR`** is false: **commit + push** the feature branch, then open the PR via **Responses API** + MCP tool **`DEVELOPER_MCP_CREATE_PULL_REQUEST_TOOL`** (default `create_pull_request`) (**base** = **`DEVELOPER_GIT_BRANCH`**). Optional **`DEVELOPER_MCP_*_EXTRA_JSON`** merges extra kwargs for your MCP server’s schema.
 
 ## Prerequisites
 

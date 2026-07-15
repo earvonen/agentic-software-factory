@@ -336,6 +336,7 @@ def process_text_file(
             url = create_issue_via_mcp(
                 client,
                 settings,
+                model_id,
                 owner=src.owner,
                 repo=src.repo,
                 title=title,

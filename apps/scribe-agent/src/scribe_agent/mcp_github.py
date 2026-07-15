@@ -9,35 +9,112 @@ from llama_stack_client import LlamaStackClient
 
 from scribe_agent.config import Settings
 from scribe_agent.connector_tools import (
-    invoke_tool,
+    ConnectorInfo,
     list_connectors,
     resolve_connector,
 )
-from scribe_agent.llama_tools import tool_invocation_content_as_text
 
 logger = logging.getLogger(__name__)
 
 
-def _github_connector_id(client: LlamaStackClient, settings: Settings) -> str | None:
+def _github_connector(client: LlamaStackClient, settings: Settings) -> ConnectorInfo | None:
     connectors = list_connectors(client)
+    override = (settings.mcp_invoke_tool_group_id or "").strip()
+    if override:
+        hit = resolve_connector(override, connectors)
+        if hit:
+            return hit
+        by_id = {c.connector_id: c for c in connectors}
+        if override in by_id:
+            return by_id[override]
     for gid in settings.tool_group_id_list:
         connector = resolve_connector(gid, connectors)
         if connector:
-            return connector.connector_id
+            return connector
     return None
 
 
-def invoke_mcp_tool(
-    client: LlamaStackClient,
+def _mcp_tool_for_responses(
+    connector: ConnectorInfo,
     tool_name: str,
-    kwargs: dict[str, Any],
-    *,
-    connector_id: str | None = None,
-) -> str:
-    inv = invoke_tool(client, tool_name, kwargs, connector_id=connector_id)
-    if inv.error_message:
-        raise RuntimeError(f"MCP tool {tool_name!r} failed: {inv.error_message}")
-    return tool_invocation_content_as_text(inv.content)
+) -> dict[str, Any]:
+    return {
+        "type": "mcp",
+        "connector_id": connector.connector_id,
+        "server_label": connector.connector_id,
+        "server_url": connector.url,
+        "require_approval": "never",
+        "allowed_tools": [tool_name],
+    }
+
+
+def _response_to_plain(obj: Any) -> Any:
+    if hasattr(obj, "model_dump"):
+        return obj.model_dump(mode="python")
+    return obj
+
+
+def _collect_mcp_call_outputs(response: Any, tool_name: str) -> list[str]:
+    texts: list[str] = []
+
+    def walk(obj: Any) -> None:
+        if obj is None:
+            return
+        if hasattr(obj, "model_dump"):
+            obj = obj.model_dump(mode="python")
+        if isinstance(obj, dict):
+            if obj.get("type") == "mcp_call" and obj.get("name") == tool_name:
+                err = obj.get("error")
+                if err:
+                    raise RuntimeError(f"MCP tool {tool_name!r} failed via Llama Stack: {err}")
+                out = obj.get("output")
+                if isinstance(out, str) and out.strip():
+                    texts.append(out)
+            for value in obj.values():
+                walk(value)
+        elif isinstance(obj, list):
+            for item in obj:
+                walk(item)
+
+    walk(getattr(response, "output", None))
+    walk(_response_to_plain(response))
+
+    output_text = getattr(response, "output_text", None)
+    if isinstance(output_text, str) and output_text.strip():
+        texts.append(output_text)
+    return texts
+
+
+def _require_responses_api(client: LlamaStackClient) -> None:
+    if not hasattr(client, "responses"):
+        raise RuntimeError(
+            "Llama Stack client has no responses API; enable 'responses' in gateway config.yaml"
+        )
+
+
+def _invoke_mcp_tool_via_responses(
+    client: LlamaStackClient,
+    connector: ConnectorInfo,
+    model_id: str,
+    tool: str,
+    prompt: str,
+) -> Any:
+    _require_responses_api(client)
+    response = client.responses.create(
+        model=model_id,
+        input=prompt,
+        tools=[_mcp_tool_for_responses(connector, tool)],
+        temperature=0,
+    )
+    logger.info("Llama Stack Responses API completed for tool %r", tool)
+    return response
+
+
+def _first_mcp_output_text(outputs: list[str]) -> str:
+    for text in outputs:
+        if text.strip():
+            return text
+    return ""
 
 
 def parse_json_loose(text: str) -> Any:
@@ -96,6 +173,7 @@ def _extract_issue_url_from_parsed(parsed: Any) -> str | None:
 def create_issue_via_mcp(
     client: LlamaStackClient,
     settings: Settings,
+    model_id: str,
     owner: str,
     repo: str,
     title: str,
@@ -132,18 +210,19 @@ def create_issue_via_mcp(
 
     _ensure_issue_write_method(kwargs, tool, settings.mcp_create_issue_method)
 
-    connector_id = settings.mcp_invoke_tool_group_id
-    if connector_id:
-        connector_id = connector_id.strip()
-    else:
-        connector_id = _github_connector_id(client, settings)
-    if not connector_id:
+    connector = _github_connector(client, settings)
+    if not connector:
         raise RuntimeError(
             f"No GitHub connector for MCP tool {tool!r}; check SCRIBE_TOOL_GROUP_IDS "
             f"({settings.tool_group_ids!r}) and gateway connectors."
         )
 
-    text = invoke_mcp_tool(client, tool, kwargs, connector_id=connector_id)
+    prompt = (
+        f"Create a GitHub issue on repository {owner}/{repo}. "
+        f"Call the {tool} tool with these arguments: {json.dumps(kwargs)}"
+    )
+    response = _invoke_mcp_tool_via_responses(client, connector, model_id, tool, prompt)
+    text = _first_mcp_output_text(_collect_mcp_call_outputs(response, tool))
     if _response_looks_like_tool_failure(text):
         raise RuntimeError(text.strip())
     parsed = parse_json_loose(text)

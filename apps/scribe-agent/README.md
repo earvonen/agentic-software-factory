@@ -9,7 +9,7 @@ Scribe is the **only** factory agent with direct filesystem access to the shared
 1. **Spec collector** saves `spec-<timestamp>.txt` under `/app/specs`.
 2. Scribe polls `/app/specs` every `SCRIBE_POLL_INTERVAL_SECONDS` for new `*.txt` content (deduped by SHA-256 in `SCRIBE_STATE_FILE`).
 3. For each new file: optional shallow **git clone** for README context, **Llama Stack** chat loop with GitHub MCP + workspace tools, JSON issue plan.
-4. Creates issues via GitHub MCP (`issue_write` by default) through the gateway connector.
+4. Creates issues via **Responses API** + GitHub MCP (`issue_write` by default).
 
 ## Prerequisites
 
@@ -69,7 +69,7 @@ Set `BUILD_SCRIBE_AGENT=0` to skip the image build. Override repo settings via `
 ## Known gaps
 
 - **Git clone** uses direct HTTPS to GitHub for README context (same as Developer agent).
-- **Issue creation** uses connector MCP invoke (not Responses API) on Llama Stack 0.7.x — tracked in `docs/known-gaps.md`.
+- **Research chat loop** still uses client-side MCP routing on 0.7.x — see `docs/known-gaps.md`.
 
 ## Layout
 

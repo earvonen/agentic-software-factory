@@ -10,8 +10,9 @@ The Developer agent (`apps/developer-agent/`) does not yet match the factory rul
 |-----|----------|---------------|
 | **Git clone reads GitHub directly** | `main.py` → `git_repo.clone_repository()` (Developer + Scribe) | Remove git clone; fetch repo content via GitHub MCP through the gateway |
 | **Git push writes GitHub directly** | `main.py` → `git_repo.commit_branch_and_push()` when `GITHUB_TOKEN` is set | Remove git push; publish branches and files via GitHub MCP through the gateway |
-| **MCP tool calls bypass Llama Stack on 0.7.x** | `connector_tools.invoke_mcp_on_connector()` POSTs to `github-mcp` directly (chat-loop tools, PR/issue creation) | Route remaining invokes through Responses API MCP tools |
+| **MCP tool calls bypass Llama Stack on 0.7.x** | `connector_tools.invoke_mcp_on_connector()` POSTs to `github-mcp` directly (chat-loop tools) | Route remaining invokes through Responses API MCP tools |
 | ~~**Poll bypasses Llama Stack**~~ | ~~Developer poll called github-mcp directly~~ | **Fixed:** Developer poll uses `POST /v1/responses` with MCP tool config |
+| ~~**Single-shot GitHub MCP bypasses stack**~~ | ~~Developer PR create + Scribe issue create used direct MCP POST~~ | **Fixed:** PR and issue creation use `POST /v1/responses` |
 | **Stale README** | `apps/developer-agent/README.md` claims `tool_runtime.invoke_tool` and git-only token scope | Update after code changes; align with root `README.md` gateway model |
 
 **Audit date:** 2026-07-15  
@@ -24,7 +25,7 @@ Scribe (`apps/scribe-agent/`) reads the shared PVC at `/app/specs` (correct fact
 | Gap | Location | Fix direction |
 |-----|----------|---------------|
 | **Git clone reads GitHub directly** | `git_repo.clone_repository()` for README context | Same as Developer — GitHub MCP through gateway |
-| **Issue create via direct MCP POST** | `connector_tools.invoke_mcp_on_connector()` on 0.7.x | Migrate to Responses API MCP tools |
+| **Issue create via direct MCP POST** | ~~`connector_tools.invoke_mcp_on_connector()` on 0.7.x~~ | **Fixed:** `create_issue_via_mcp` uses `POST /v1/responses` |
 | **Chat loop uses client-side MCP** | `llama_tools.run_tool_assisted_fix()` | Align with gateway Responses API when available for multi-turn research |
 
 ## Quickstart publication (ongoing)
