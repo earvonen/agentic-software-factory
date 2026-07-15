@@ -19,7 +19,7 @@
   </defs>
 
   <rect class="external" x="40" y="40" width="180" height="70"/>
-  <text class="label" x="55" y="68">Browser UI</text>
+  <text class="label" x="55" y="68">Spec collector</text>
   <text class="sublabel" x="55" y="88">writes requirement text</text>
 
   <rect class="box" x="40" y="150" width="180" height="70"/>

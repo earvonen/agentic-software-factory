@@ -1,0 +1,147 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  background: linear-gradient(160deg, #0f1419 0%, #1a2332 50%, #0d1117 100%);
+  color: #e6edf3;
+  line-height: 1.5;
+}
+
+.app {
+  max-width: 32rem;
+  margin: 0 auto;
+  padding: 2.5rem 1.5rem;
+  text-align: center;
+}
+
+h1 {
+  font-size: 1.5rem;
+  font-weight: 600;
+  margin: 0 0 0.75rem;
+  letter-spacing: -0.02em;
+}
+
+.hint {
+  margin: 0 0 2rem;
+  font-size: 0.9rem;
+  color: #8b949e;
+  line-height: 1.45;
+}
+
+.hint code {
+  font-size: 0.85em;
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: #21262d;
+  color: #79c0ff;
+}
+
+.btn {
+  font: inherit;
+  cursor: pointer;
+  border: none;
+  border-radius: 8px;
+  padding: 0.65rem 1.35rem;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.spec-panel {
+  text-align: left;
+}
+
+.spec-panel__title {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0 0 0.75rem;
+  color: #c9d1d9;
+  text-align: center;
+}
+
+.spec-panel__textarea {
+  display: block;
+  width: 100%;
+  min-height: 10rem;
+  margin: 0 0 0.75rem;
+  padding: 0.75rem 0.85rem;
+  font: inherit;
+  line-height: 1.45;
+  border-radius: 8px;
+  border: 1px solid #30363d;
+  background: #0d1117;
+  color: #e6edf3;
+  resize: vertical;
+}
+
+.spec-panel__textarea:focus {
+  outline: none;
+  border-color: #1f6feb;
+  box-shadow: 0 0 0 2px rgba(31, 111, 235, 0.35);
+}
+
+.ai-notice {
+  margin: 0 0 1rem;
+  padding: 0.65rem 0.75rem;
+  font-size: 0.8rem;
+  color: #8b949e;
+  background: rgba(22, 27, 34, 0.85);
+  border: 1px solid #30363d;
+  border-radius: 8px;
+  line-height: 1.4;
+}
+
+.btn-submit {
+  display: block;
+  width: 100%;
+  max-width: 14rem;
+  margin: 0 auto;
+  background: #238636;
+  color: #fff;
+  font-weight: 600;
+}
+
+.btn-submit:hover:not(:disabled) {
+  background: #2ea043;
+}
+
+.spec-panel__status {
+  min-height: 1.25rem;
+  margin: 0.75rem 0 0;
+  font-size: 0.875rem;
+  color: #8b949e;
+  text-align: center;
+}
+
+.spec-panel__status.success {
+  color: #3fb950;
+}
+
+.spec-panel__status.error {
+  color: #f85149;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

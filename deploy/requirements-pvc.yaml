@@ -1,0 +1,16 @@
+# Shared persistent volume for human-written requirement specs.
+# Spec collector writes *.txt here; Scribe agent reads from the same mount.
+# Requires a StorageClass that supports ReadWriteMany (e.g. ODF, NFS). If your
+# cluster only offers ReadWriteOnce, use a single-replica workflow or change accessModes.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: factory-requirements
+  labels:
+    app.kubernetes.io/part-of: agentic-software-factory
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 10Gi

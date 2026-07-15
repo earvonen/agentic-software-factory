@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Spec collector</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main class="app">
+      <h1>Spec collector</h1>
+      <p class="hint">
+        Describe what you want built. Your text is saved as a plain <code>.txt</code> file on the
+        factory shared volume for the Scribe agent to process.
+      </p>
+
+      <section class="spec-panel" aria-labelledby="specHeading">
+        <h2 id="specHeading" class="spec-panel__title">What do you want?</h2>
+        <label class="visually-hidden" for="specText">Your requirement</label>
+        <textarea
+          id="specText"
+          class="spec-panel__textarea"
+          rows="8"
+          placeholder="Type your requirement…"
+          spellcheck="true"
+        ></textarea>
+        <p class="ai-notice" role="note">
+          Content you submit here is stored as-is for downstream AI agents. Verify requirements
+          before relying on automated issue creation or implementation.
+        </p>
+        <button type="button" id="specSubmitBtn" class="btn btn-submit">Save specification</button>
+        <p id="specStatus" class="spec-panel__status" role="status"></p>
+      </section>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>

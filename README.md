@@ -26,13 +26,13 @@ Deploy an agentic software factory where AI agents turn notes into GitHub issues
 
 Software teams lose time translating ideas into tickets, implementations, reviews, and production fixes. This quickstart demonstrates an **agentic software factory**: a set of specialized AI agents that collaborate around a simple demo application—an old-school screensaver—so you can watch the full development lifecycle run with minimal manual handoffs.
 
-After deploying, you can write requirements in a browser, let agents file and implement GitHub work, automatically review pull requests against the original spec, repair broken Tekton pipelines, and open issues when application logs show errors.
+After deploying, you can write requirements in the **spec collector** UI, let agents file and implement GitHub work, automatically review pull requests against the original spec, repair broken Tekton pipelines, and open issues when application logs show errors.
 
 ## Detailed description
 
 Product owners and engineers often brainstorm in documents, chat, or ad hoc notes. Turning those notes into tracked work, correct implementations, and stable releases still depends on humans copying context between tools. The agentic software factory closes that gap by chaining agents that each own one step of delivery.
 
-The **Scribe** agent is the only agent that reads cluster data from a local mount: it reads text files from the shared persistent volume written by the browser application, then uses the **AI gateway** to break them into GitHub issues. The **Developer** agent watches for issues labeled for automation, implements changes in the application repository, and opens pull requests—all through the gateway. The **Review** agent compares each open pull request against the originating issue via the gateway; when the implementation matches the spec, it approves and merges. The **Fixer** agent queries Tekton pipeline status through the gateway's **Kubernetes MCP**, performs root-cause analysis, and opens fix pull requests when it can. The **Rummager** agent queries demo application logs through the same **Kubernetes MCP**, investigates error patterns, and files GitHub issues when it finds likely defects.
+The **Scribe** agent is the only agent that reads cluster data from a local mount: it reads text files from the shared persistent volume written by the **spec collector**, then uses the **AI gateway** to break them into GitHub issues. The **Developer** agent watches for issues labeled for automation, implements changes in the application repository, and opens pull requests—all through the gateway. The **Review** agent compares each open pull request against the originating issue via the gateway; when the implementation matches the spec, it approves and merges. The **Fixer** agent queries Tekton pipeline status through the gateway's **Kubernetes MCP**, performs root-cause analysis, and opens fix pull requests when it can. The **Rummager** agent queries demo application logs through the same **Kubernetes MCP**, investigates error patterns, and files GitHub issues when it finds likely defects.
 
 At the center sits the **AI gateway** (`apps/llama-stack-kube-github`): a **Llama Stack** deployment that abstracts **LLM inference** (via **vLLM**) and in-cluster **MCP servers** for **GitHub** and **Kubernetes/OpenShift**. Except for the Scribe agent's read of the shared PV, every agent talks only to this gateway—for model reasoning, GitHub API actions, application logs, and Tekton status—instead of holding separate credentials or direct cluster clients.
 
@@ -48,7 +48,7 @@ An interactive Arcade and video walkthrough are planned for a later revision of 
 
 **Data flow summary**
 
-1. **Ideation** — A browser UI writes plain-text requirement files to a persistent volume.
+1. **Ideation** — The **spec collector** UI writes plain-text requirement files to a shared persistent volume.
 2. **Scribe** — Reads those files from the mounted PV (the only direct filesystem access in the factory), then uses the **AI gateway** to create GitHub issues.
 3. **Developer** — Uses the gateway to pick up labeled issues, implement changes, and open pull requests.
 4. **Review** — Uses the gateway to validate pull requests against the original issue text and merge when the spec is satisfied.
@@ -137,6 +137,7 @@ Before running the install script, ensure you have:
    | `VLLM_URL` | **Yes** | vLLM OpenAI base URL reachable from `agentic-demo` (must end with `/v1`) |
    | `VLLM_API_TOKEN` | No | vLLM bearer token if enforced (default `fake`) |
    | `BUILD_DEVELOPER_AGENT` | No | Build and push Developer image from `apps/developer-agent` (default `1`) |
+   | `BUILD_SPEC_COLLECTOR` | No | Build and push Spec collector image from `apps/spec-collector` (default `1`) |
    | `DEVELOPER_GIT_CLONE_URL` | No | Override target repo in Developer agent ConfigMap |
    | `DEVELOPER_GIT_BRANCH` | No | Override target branch |
    | `DEVELOPER_ISSUE_LABEL` | No | Override issue label filter |
@@ -148,7 +149,7 @@ Before running the install script, ensure you have:
    ./deploy/deploy.sh
    ```
 
-   The deploy script applies the AI gateway (Llama Stack + MCP servers; MCP connectors come from `config.yaml`) with your `GITHUB_PAT` and `VLLM_URL`, builds the Developer agent image (unless `BUILD_DEVELOPER_AGENT=0`), and applies the Developer agent.
+   The deploy script applies the AI gateway (Llama Stack + MCP servers; MCP connectors come from `config.yaml`) with your `GITHUB_PAT` and `VLLM_URL`, provisions the shared requirements PVC, builds and deploys the **spec collector** (unless `BUILD_SPEC_COLLECTOR=0`), builds the Developer agent image (unless `BUILD_DEVELOPER_AGENT=0`), and applies the Developer agent.
 
 ### Validating the deployment
 
@@ -159,7 +160,13 @@ Before running the install script, ensure you have:
    oc get llamastackdistribution -n agentic-demo
    ```
 
-2. Open the demo browser UI (when deployed) and save a short requirement file to the shared volume. Confirm the **Scribe** agent creates GitHub issues from that file.
+2. Open the **spec collector** Route and save a short requirement:
+
+   ```bash
+   oc get route spec-collector -n agentic-demo -o jsonpath='{.spec.host}{"\n"}'
+   ```
+
+   Type text in the UI and click **Save specification**. Confirm a `spec-*.txt` file appears on the shared PVC (once the **Scribe** agent is deployed, it will create GitHub issues from those files).
 
 3. Label an issue for the Developer agent and confirm a pull request appears on the configured repository.
 
@@ -195,14 +202,15 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 ├── apps/
 │   ├── llama-stack-kube-github/   # AI gateway: Llama Stack + vLLM + GitHub/K8s MCP
 │   ├── developer-agent/           # Developer agent (issue → PR)
+│   ├── spec-collector/            # Requirement capture UI → shared PVC
 │   ├── scribe-agent/              # (planned) PV text → GitHub issues
 │   ├── review-agent/              # (planned) PR review and merge
 │   ├── fixer-agent/               # (planned) Tekton failure → fix PR
 │   ├── rummager-agent/            # (planned) log errors → GitHub issues
-│   ├── screensaver-demo/          # (planned) retro demo application
-│   └── browser-ui/                # (planned) requirement capture UI
+│   └── screensaver-demo/          # (planned) retro demo application
 ├── deploy/
 │   ├── deploy.sh                  # Deploy full stack (requires GITHUB_PAT, VLLM_URL)
+│   ├── requirements-pvc.yaml      # Shared PVC for spec-collector + Scribe
 │   └── env.example                # Copy to deploy/.env (gitignored)
 ├── docs/
 │   ├── images/                    # Architecture diagrams and screenshots
@@ -224,6 +232,7 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 | Component | Role | Notes |
 |-----------|------|-------|
 | **AI gateway** (`llama-stack-kube-github`) | Single contact point for agents | Hosts Llama Stack, routes inference to **vLLM**, and exposes **MCP** connectors for GitHub and Kubernetes/OpenShift—including Tekton status and application logs. Agents set `LLAMA_STACK_BASE_URL` only; they do not call GitHub, the Kubernetes API, or cluster observability endpoints directly. |
+| **Spec collector** | Requirement text → shared PVC | Browser UI; writes `spec-*.txt` to `factory-requirements` for Scribe. No gateway access. |
 | **Scribe** | PV text → GitHub issues | **Only agent with direct filesystem access:** reads the shared PV mount. Uses the gateway for LLM parsing and GitHub MCP issue creation. |
 | **Developer** | Labeled issues → pull requests | Uses the gateway exclusively for the coding loop and GitHub MCP |
 | **Review** | Open PRs → merge when spec matches | Uses the gateway exclusively for diff analysis and GitHub MCP approve/merge |

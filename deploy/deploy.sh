@@ -5,6 +5,8 @@
 #   GITHUB_PAT   Raw GitHub PAT for github-mcp (no "Bearer " prefix)
 #   VLLM_URL     OpenAI-compatible vLLM base URL, must end with /v1
 #
+# Deploys: AI gateway, shared requirements PVC, spec collector, developer agent.
+#
 # Usage:
 #   cp deploy/env.example deploy/.env   # edit values
 #   ./deploy/deploy.sh
@@ -122,6 +124,43 @@ apply_gateway_overlay() {
     | oc apply -f -
 }
 
+apply_shared_storage() {
+  local namespace="$1"
+  echo "==> Applying shared requirements PVC" >&2
+  oc apply -f "${ROOT}/deploy/requirements-pvc.yaml" -n "${namespace}"
+}
+
+build_spec_collector_image() {
+  local namespace="$1"
+  local app_dir="${ROOT}/apps/spec-collector"
+
+  echo "==> Building Spec collector image into namespace ${namespace}" >&2
+  oc apply -f "${app_dir}/deploy/imagestream.yaml" -n "${namespace}"
+
+  if ! oc get buildconfig spec-collector -n "${namespace}" >/dev/null 2>&1; then
+    oc new-build --binary \
+      --name=spec-collector \
+      --to=spec-collector:latest \
+      -n "${namespace}" \
+      --strategy=docker
+  fi
+
+  oc patch buildconfig spec-collector -n "${namespace}" --type=merge -p \
+    '{"spec":{"strategy":{"dockerStrategy":{"dockerfilePath":"Containerfile"}}}}'
+
+  oc start-build spec-collector --from-dir="${app_dir}" --follow -n "${namespace}"
+}
+
+apply_spec_collector() {
+  local namespace="$1"
+  local deploy_dir="${ROOT}/apps/spec-collector/deploy"
+
+  echo "==> Applying Spec collector manifests" >&2
+  oc apply -f "${deploy_dir}/deployment.yaml" -n "${namespace}"
+  oc apply -f "${deploy_dir}/service.yaml" -n "${namespace}"
+  oc apply -f "${deploy_dir}/route.yaml" -n "${namespace}"
+}
+
 apply_developer_agent() {
   local namespace="$1"
   local manifest="${ROOT}/apps/developer-agent/deploy/openshift.yaml"
@@ -189,6 +228,7 @@ GITHUB_PAT="${GITHUB_PAT:-${GITHUB_PERSONAL_ACCESS_TOKEN:-}}"
 VLLM_URL="${VLLM_URL:-}"
 VLLM_API_TOKEN="${VLLM_API_TOKEN:-fake}"
 BUILD_DEVELOPER_AGENT="${BUILD_DEVELOPER_AGENT:-1}"
+BUILD_SPEC_COLLECTOR="${BUILD_SPEC_COLLECTOR:-1}"
 
 require_env GITHUB_PAT
 require_env VLLM_URL
@@ -202,12 +242,22 @@ trap 'rm -rf "${OVERLAY_DIR}"' EXIT
 
 apply_gateway_overlay "${OVERLAY_DIR}" "${NAMESPACE}"
 
+apply_shared_storage "${NAMESPACE}"
+
 echo "==> Restarting Llama Stack to pick up ConfigMap env (VLLM_URL, MCP URLs)" >&2
 oc rollout restart deployment/llamastack -n "${NAMESPACE}" >/dev/null 2>&1 || true
 if oc get deployment llamastack -n "${NAMESPACE}" >/dev/null 2>&1; then
   oc rollout status deployment/llamastack -n "${NAMESPACE}" --timeout=180s >/dev/null 2>&1 || \
     echo "warning: llamastack rollout did not finish within 180s; check: oc get pods -n ${NAMESPACE} -l app=llama-stack" >&2
 fi
+
+if [[ "${BUILD_SPEC_COLLECTOR}" == "1" ]]; then
+  build_spec_collector_image "${NAMESPACE}"
+else
+  echo "==> Skipping Spec collector image build (BUILD_SPEC_COLLECTOR=${BUILD_SPEC_COLLECTOR})" >&2
+fi
+
+apply_spec_collector "${NAMESPACE}"
 
 if [[ "${BUILD_DEVELOPER_AGENT}" == "1" ]]; then
   build_developer_agent_image "${NAMESPACE}"

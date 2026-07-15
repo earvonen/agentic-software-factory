@@ -19,4 +19,10 @@ The Developer agent (`apps/developer-agent/`) does not yet match the factory rul
 
 ## Quickstart publication (ongoing)
 
-See root `README.md` and [rh-ai-quickstart CONTRIBUTING](https://github.com/rh-ai-quickstart/ai-quickstart-contrib/blob/main/CONTRIBUTING.md). Outstanding blockers include missing agents, browser UI, screensaver demo, unified deploy, end-to-end validation, and “See it in action” demo assets.
+See root `README.md` and [rh-ai-quickstart CONTRIBUTING](https://github.com/rh-ai-quickstart/ai-quickstart-contrib/blob/main/CONTRIBUTING.md). Outstanding blockers include missing agents (Scribe, Review, Fixer, Rummager), screensaver demo, end-to-end validation with Scribe, and “See it in action” demo assets.
+
+| Item | Status |
+|------|--------|
+| **Spec collector** (`apps/spec-collector/`) | Implemented; deploy via `deploy/deploy.sh` + `factory-requirements` PVC |
+| **Scribe agent** | Not implemented; reads `spec-*.txt` from shared PVC |
+| **Unified deploy** | Gateway + spec collector + Developer; other agents not yet wired |
