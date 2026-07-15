@@ -148,6 +148,12 @@ def _normalize_github_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+@dataclass(frozen=True)
+class ToolInvocation:
+    content: Any
+    error_message: str | None = None
+
+
 def invoke_mcp_on_connector(
     connector: ConnectorInfo,
     tool_name: str,
@@ -176,12 +182,6 @@ def invoke_mcp_on_connector(
             return None, str(err.get("message") or err)
         return None, str(err)
     return data.get("result"), None
-
-
-@dataclass(frozen=True)
-class ToolInvocation:
-    content: Any
-    error_message: str | None = None
 
 
 def invoke_tool(

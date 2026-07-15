@@ -8,7 +8,12 @@ from pathlib import Path
 
 from llama_stack_client import LlamaStackClient
 
-from developer_agent.config import Settings
+from developer_agent.config import McpRegistration, Settings
+from developer_agent.connector_tools import (
+    _stack_http_client,
+    list_connectors,
+    resolve_connector,
+)
 from developer_agent.git_repo import (
     GitSource,
     clone_repository,
@@ -50,20 +55,58 @@ Constraints:
 """
 
 
+def _mcp_registrations_for_startup(
+    client: LlamaStackClient,
+    settings: Settings,
+) -> list[McpRegistration]:
+    registrations = settings.parsed_mcp_registrations()
+    if registrations:
+        return registrations
+
+    connectors = list_connectors(client)
+    out: list[McpRegistration] = []
+    for gid in settings.tool_group_id_list:
+        connector = resolve_connector(gid, connectors)
+        if not connector:
+            logger.warning(
+                "No connector for tool group %r at startup; poll invoke may fail until toolgroups are registered",
+                gid,
+            )
+            continue
+        out.append(
+            McpRegistration(
+                toolgroup_id=gid,
+                provider_id="model-context-protocol",
+                mcp_uri=connector.url,
+            )
+        )
+    return out
+
+
 def _register_mcp_endpoints(client: LlamaStackClient, settings: Settings) -> None:
-    if not hasattr(client, "toolgroups"):
-        if settings.parsed_mcp_registrations():
-            logger.info(
-                "Skipping DEVELOPER_MCP_REGISTRATIONS_JSON: Llama Stack 0.7+ uses stack-config connectors"
-            )
+    registrations = _mcp_registrations_for_startup(client, settings)
+    if not registrations:
         return
-    for reg in settings.parsed_mcp_registrations():
+
+    for reg in registrations:
         try:
-            client.toolgroups.register(
-                toolgroup_id=reg.toolgroup_id,
-                provider_id=reg.provider_id,
-                mcp_endpoint={"uri": reg.mcp_uri},
-            )
+            if hasattr(client, "toolgroups"):
+                client.toolgroups.register(
+                    toolgroup_id=reg.toolgroup_id,
+                    provider_id=reg.provider_id,
+                    mcp_endpoint={"uri": reg.mcp_uri},
+                )
+            else:
+                with _stack_http_client(client) as http:
+                    resp = http.post(
+                        "/v1/toolgroups",
+                        json={
+                            "toolgroup_id": reg.toolgroup_id,
+                            "provider_id": reg.provider_id,
+                            "mcp_endpoint": {"uri": reg.mcp_uri},
+                        },
+                    )
+                    resp.raise_for_status()
             logger.info("Registered MCP toolgroup %s", reg.toolgroup_id)
         except Exception as e:
             logger.warning(
@@ -314,6 +357,7 @@ def run_forever(settings: Settings, state: StateStore) -> None:
             issues = list_open_labeled_issues_via_mcp(
                 client,
                 settings,
+                model_id,
                 src.owner,
                 src.repo,
                 settings.issue_label,
@@ -363,8 +407,15 @@ def run_forever(settings: Settings, state: StateStore) -> None:
                     issue,
                     issue_key,
                 )
-        except Exception:
-            logger.exception("Poll iteration failed")
+        except Exception as exc:
+            if type(exc).__name__ == "InternalServerError":
+                logger.exception(
+                    "Poll iteration failed (Llama Stack /v1/responses returned 500 — "
+                    "often stale VLLM_URL on the llamastack pod; restart with "
+                    "'oc rollout restart deployment/llamastack -n agentic-demo')"
+                )
+            else:
+                logger.exception("Poll iteration failed")
 
         time.sleep(settings.poll_interval_seconds)
 

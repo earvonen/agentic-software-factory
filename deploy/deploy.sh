@@ -202,6 +202,13 @@ trap 'rm -rf "${OVERLAY_DIR}"' EXIT
 
 apply_gateway_overlay "${OVERLAY_DIR}" "${NAMESPACE}"
 
+echo "==> Restarting Llama Stack to pick up ConfigMap env (VLLM_URL, MCP URLs)" >&2
+oc rollout restart deployment/llamastack -n "${NAMESPACE}" >/dev/null 2>&1 || true
+if oc get deployment llamastack -n "${NAMESPACE}" >/dev/null 2>&1; then
+  oc rollout status deployment/llamastack -n "${NAMESPACE}" --timeout=180s >/dev/null 2>&1 || \
+    echo "warning: llamastack rollout did not finish within 180s; check: oc get pods -n ${NAMESPACE} -l app=llama-stack" >&2
+fi
+
 if [[ "${BUILD_DEVELOPER_AGENT}" == "1" ]]; then
   build_developer_agent_image "${NAMESPACE}"
 else

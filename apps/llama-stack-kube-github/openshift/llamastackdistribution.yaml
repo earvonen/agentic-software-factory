@@ -51,3 +51,6 @@ spec:
             configMapKeyRef:
               name: llamastack-mcp-endpoints
               key: MCP_OPENSHIFT_SSE_URL
+        # Required for inline::faiss (dependency of responses API).
+        - name: ENABLE_FAISS
+          value: "true"

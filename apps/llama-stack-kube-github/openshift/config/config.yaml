@@ -4,6 +4,9 @@ distro_name: starter
 apis:
 - inference
 - tool_runtime
+- vector_io
+- files
+- responses
 providers:
   inference:
   - provider_id: vllm
@@ -17,8 +20,34 @@ providers:
   tool_runtime:
   - provider_id: model-context-protocol
     provider_type: remote::model-context-protocol
+  vector_io:
+  - provider_id: faiss
+    provider_type: inline::faiss
+    config:
+      persistence:
+        namespace: vector_io::faiss
+        backend: kv_default
+  files:
+  - provider_id: meta-reference-files
+    provider_type: inline::localfs
+    config:
+      storage_dir: ${env.SQLITE_STORE_DIR:=/.llama/distributions/starter}/files
+      metadata_store:
+        table_name: files_metadata
+        backend: sql_default
+  responses:
+  - provider_id: builtin
+    provider_type: inline::builtin
+    config:
+      persistence:
+        agent_state:
+          namespace: agents
+          backend: kv_default
+        responses:
+          table_name: responses
+          backend: sql_default
 # Connectors populate the Connectors API (GET /v1beta/connectors, …/tools on 0.7.x).
-# Agents in this factory use that API directly; separate tool group registration is not required.
+# Factory agents use Responses API MCP tools so Llama Stack executes github-mcp internally.
 connectors:
 - connector_type: mcp
   connector_id: github
@@ -26,6 +55,14 @@ connectors:
 - connector_type: mcp
   connector_id: openshift
   url: ${env.MCP_OPENSHIFT_SSE_URL:=}
+storage:
+  backends:
+    kv_default:
+      type: kv_sqlite
+      db_path: ${env.SQLITE_STORE_DIR:=/.llama/distributions/starter}/kvstore.db
+    sql_default:
+      type: sql_sqlite
+      db_path: ${env.SQLITE_STORE_DIR:=/.llama/distributions/starter}/sql_store.db
 # Chat/completions "model" must be the stack id: vllm/<vLLM model id>.
 # vLLM's id is whatever /v1/models returns (often --served-model-name or the HF repo id).
 # Confirm with: curl -sS "http://<vllm-host>:<port>/v1/models" from a pod or port-forward.

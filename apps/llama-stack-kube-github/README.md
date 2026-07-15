@@ -129,7 +129,7 @@ The Llama Stack HTTP API listens on port **8321** inside the cluster. OpenAI-com
 
 ### MCP connectors vs tool groups (0.7.x)
 
-**Factory agents** (for example **Developer**) use the **Connectors API** only: `GET /v1beta/connectors`, `GET /v1beta/connectors/{id}/tools`, and direct MCP `tools/call` via connector URLs from `config.yaml`. **No separate tool group registration is required** for that path.
+**Factory agents** (for example **Developer**) use the **Responses API** (`POST /v1/responses`) with MCP tools so **Llama Stack executes GitHub/Kubernetes MCP calls internally**. The Connectors API (`GET /v1beta/connectors`, `GET /v1beta/connectors/{id}/tools`) is for discovery and configuration. Gateway `config.yaml` must include the **`responses`** API and provider (see `openshift/config/config.yaml`).
 
 Tool group registration (`llama-stack-client toolgroups register …`) is only needed if you rely on **`GET /v1/tools`** or other flows that list tools by `toolgroup_id`. The bundled **`call-llama-with-*.sh`** demos use inline **`tools`** in chat payloads and also do not require tool group registration.
 
@@ -200,9 +200,9 @@ curl -sS "https://${HOST}/v1/tools?toolgroup_id=mcp-openshift" -H "Authorization
 
 Registrations are stored on the Llama Stack PVC (`/.llama`); they survive pod restarts. Re-run **`toolgroups register`** only if you use **`GET /v1/tools`** and change MCP URLs.
 
-**3b. End-to-end chat with MCP tools (recommended on 0.7.x)**
+**3b. End-to-end chat with MCP tools (manual demo on 0.7.x)**
 
-RHOAI **Llama Stack 0.7.x** does **not** expose **`/v1/tool-runtime/list-tools`** or **`/v1/tool-runtime/invoke`** over HTTP (those routes return **404**). To exercise the full model → tool → MCP → model loop, use the bundled scripts. They:
+The bundled **`call-llama-with-*.sh`** scripts use **`/v1/chat/completions`** and run a **client-side** tool loop (they `oc exec` into the cluster to call MCP after the model returns `tool_calls`). **Factory agents** should use **`/v1/responses`** instead so Llama Stack executes MCP tools server-side. For a manual chat-completions demo:
 
 1. POST **`/v1/chat/completions`** with a **`tools`** array inlined in the payload (see **`chat-payload-*.json`**).
 2. When the model returns **`tool_calls`**, invoke each tool from inside the **`llamastack`** pod via **`oc exec`** → MCP **`tools/call`** (GitHub: streamable HTTP at **`http://github-mcp:8080/`**; Kubernetes: streamable HTTP at **`http://kubernetes-mcp:8080/mcp`**).
@@ -270,6 +270,8 @@ Progress and tool invocations are printed on **stderr**; JSON chat responses on 
 | Client / server version mismatch (e.g. client 0.6.x, server 0.7.x) | Upgrade the library from PyPI: **`python3 -m pip install -U "llama-stack-client>=0.7.0"`** (package name uses a **hyphen**). Current releases expect **Python 3.12+**. Confirm with **`python3 -c "import llama_stack_client; print(llama_stack_client.__version__)"`**. |
 | Model not found / vLLM errors | `VLLM_URL` must be reachable from the Llama Stack pod (in-cluster Service URL, not only an external Route). Chat `model` must be **`vllm/<id>`** matching vLLM’s `/v1/models`. Check logs; set `VLLM_TLS_VERIFY=false` on the Deployment if vLLM uses HTTPS with an untrusted CA. |
 | SQLite / disk errors | PVC bound; `SQLITE_STORE_DIR` matches writable path under `/.llama` (set in the CR). |
+| **`responses` API → crash loop (`vector_io` / `files` missing)** | Enabling **`responses`** requires **`vector_io`** (e.g. `inline::faiss` + `ENABLE_FAISS=true`) and **`files`** (`inline::localfs`) providers in `config.yaml`. See `openshift/config/config.yaml`. |
+| **`POST /v1/responses` → 500** (`APIConnectionError` in llamastack logs) | Llama Stack pod has a **stale `VLLM_URL`** env (ConfigMap updated but Deployment not restarted). Confirm `oc exec deploy/llamastack -- printenv VLLM_URL` matches `llamastack-mcp-endpoints`, then `oc rollout restart deployment/llamastack -n agentic-demo`. `deploy/deploy.sh` restarts automatically after gateway apply. |
 | `github-mcp` nginx: conf.d not writable / `client_temp` permission denied | OpenShift random UID vs read-only root; ensure you applied the `emptyDir` + `fsGroup` + `nginxinc/nginx-unprivileged` manifest. Adjust `fsGroup` if your SCC restricts it. |
 
 ## References
