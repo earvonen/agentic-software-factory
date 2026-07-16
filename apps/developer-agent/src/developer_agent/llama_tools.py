@@ -7,7 +7,12 @@ from typing import Any, Callable
 
 from llama_stack_client import BadRequestError, LlamaStackClient
 
-from developer_agent.connector_tools import collect_mcp_tools, invoke_tool, list_connectors, uses_legacy_tool_runtime
+from developer_agent.connector_tools import (
+    ConnectorInfo,
+    list_connector_tools,
+    list_connectors,
+    resolve_connector,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -30,52 +35,56 @@ BLOCKED_MCP_TOOLS = frozenset(
 )
 
 
-def _flatten_mcp_content_to_text(result: Any) -> str:
-    """
-    Llama Stack often returns tool content as a list of blocks
-    (e.g. TextContentItem with a ``text`` field) rather than a bare string.
-    """
-    if result is None:
-        return ""
-    if isinstance(result, str):
-        return result
-    if isinstance(result, list):
-        parts = [_flatten_mcp_content_to_text(x) for x in result]
-        return "\n".join(p for p in parts if p)
-    if isinstance(result, dict):
-        if isinstance(result.get("text"), str):
-            return result["text"]
-        if isinstance(result.get("content"), list):
-            return _flatten_mcp_content_to_text(result["content"])
-    text_attr = getattr(result, "text", None)
-    if isinstance(text_attr, str):
-        return text_attr
-    if hasattr(result, "model_dump"):
-        d = result.model_dump(mode="python")
-        if isinstance(d, dict):
-            if isinstance(d.get("text"), str):
-                return d["text"]
-            if isinstance(d.get("content"), list):
-                return _flatten_mcp_content_to_text(d["content"])
-    return ""
+def _require_responses_api(client: LlamaStackClient) -> None:
+    if not hasattr(client, "responses"):
+        raise RuntimeError(
+            "Llama Stack client has no responses API; enable 'responses' in gateway config.yaml"
+        )
 
 
-def _tool_result_to_text(result: Any) -> str:
-    if result is None:
-        return ""
-    if isinstance(result, str):
-        return result
-    flat = _flatten_mcp_content_to_text(result)
-    if flat:
-        return flat
-    if hasattr(result, "model_dump"):
-        return json.dumps(result.model_dump(), default=str)
-    return str(result)
+def _resolve_github_connector(
+    client: LlamaStackClient,
+    tool_group_ids: list[str],
+) -> ConnectorInfo | None:
+    connectors = list_connectors(client)
+    for gid in tool_group_ids:
+        connector = resolve_connector(gid, connectors)
+        if connector:
+            return connector
+    return None
 
 
-def tool_invocation_content_as_text(result: Any) -> str:
-    """Normalize MCP tool return values to text (shared by the chat loop and direct MCP calls)."""
-    return _tool_result_to_text(result)
+def _mcp_connector_tool(
+    client: LlamaStackClient,
+    connector: ConnectorInfo,
+) -> dict[str, Any]:
+    """Build Responses MCP tool config; exclude blocked tools when discovery succeeds."""
+    tool: dict[str, Any] = {
+        "type": "mcp",
+        "connector_id": connector.connector_id,
+        "server_label": connector.connector_id,
+        "server_url": connector.url,
+        "require_approval": "never",
+    }
+    try:
+        defs = list_connector_tools(client, connector.connector_id)
+    except Exception as e:
+        logger.warning(
+            "Could not list connector tools for %r; allowing all MCP tools: %s",
+            connector.connector_id,
+            e,
+        )
+        return tool
+
+    allowed: list[str] = []
+    for td in defs:
+        if td.name in BLOCKED_MCP_TOOLS:
+            logger.info("Excluding MCP tool %r (not allowed for Developer repo scope)", td.name)
+            continue
+        allowed.append(td.name)
+    if allowed:
+        tool["allowed_tools"] = allowed
+    return tool
 
 
 def _safe_rel_path(repo_root: Path, rel: str) -> Path:
@@ -122,141 +131,109 @@ def _local_workspace_list(repo_root: Path, max_entries: int) -> str:
     return "\n".join(files)
 
 
-def build_openai_tools_from_defs(tool_defs: list[Any]) -> list[dict[str, Any]]:
-    openai_tools: list[dict[str, Any]] = []
-    for td in tool_defs:
-        name = getattr(td, "name", None) or td.get("name")
-        desc = getattr(td, "description", None) or td.get("description") or ""
-        schema = getattr(td, "input_schema", None) or td.get("input_schema") or {
-            "type": "object",
-            "properties": {},
-        }
-        openai_tools.append(
-            {
-                "type": "function",
-                "function": {
-                    "name": name,
-                    "description": desc,
-                    "parameters": schema,
-                },
-            }
-        )
-    return openai_tools
-
-
-def local_tool_definitions() -> list[dict[str, Any]]:
+def responses_workspace_tool_definitions() -> list[dict[str, Any]]:
+    """Inline function tools for Responses API (flat schema, not chat-completions nesting)."""
     return [
         {
             "type": "function",
-            "function": {
-                "name": "workspace_list_files",
-                "description": "List files under the cloned repository workspace (excluding .git).",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "max_entries": {
-                            "type": "integer",
-                            "description": "Maximum file paths to return",
-                            "default": 400,
-                        }
-                    },
+            "name": "workspace_list_files",
+            "description": "List files under the cloned repository workspace (excluding .git).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "max_entries": {
+                        "type": "integer",
+                        "description": "Maximum file paths to return",
+                        "default": 400,
+                    }
                 },
             },
         },
         {
             "type": "function",
-            "function": {
-                "name": "workspace_read_file",
-                "description": "Read a UTF-8 text file from the workspace, relative to repo root.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "rel_path": {"type": "string", "description": "Path relative to repository root"},
-                    },
-                    "required": ["rel_path"],
+            "name": "workspace_read_file",
+            "description": "Read a UTF-8 text file from the workspace, relative to repo root.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "rel_path": {"type": "string", "description": "Path relative to repository root"},
                 },
+                "required": ["rel_path"],
             },
         },
         {
             "type": "function",
-            "function": {
-                "name": "workspace_write_file",
-                "description": "Write or overwrite a UTF-8 text file in the workspace.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "rel_path": {"type": "string"},
-                        "content": {"type": "string"},
-                    },
-                    "required": ["rel_path", "content"],
+            "name": "workspace_write_file",
+            "description": "Write or overwrite a UTF-8 text file in the workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "rel_path": {"type": "string"},
+                    "content": {"type": "string"},
                 },
+                "required": ["rel_path", "content"],
             },
         },
     ]
 
 
-def collect_mcp_tool_definitions(
-    client: LlamaStackClient,
-    tool_group_ids: list[str],
-) -> tuple[list[Any], dict[str, str]]:
-    """Returns tool defs for chat and a map tool_name -> connector/group id for invoke routing."""
-    all_defs, name_to_route = collect_mcp_tools(client, tool_group_ids)
-    filtered: list[Any] = []
-    filtered_route: dict[str, str] = {}
-    for td in all_defs:
-        name = getattr(td, "name", None) or (td.get("name") if isinstance(td, dict) else None)
-        if not name or name in BLOCKED_MCP_TOOLS:
-            if name in BLOCKED_MCP_TOOLS:
-                logger.info("Excluding MCP tool %r (not allowed for Developer repo scope)", name)
+def _response_plain(response: Any) -> dict[str, Any]:
+    if hasattr(response, "model_dump"):
+        dumped = response.model_dump(mode="python")
+        return dumped if isinstance(dumped, dict) else {}
+    return response if isinstance(response, dict) else {}
+
+
+def _extract_function_calls(plain: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        item
+        for item in plain.get("output", []) or []
+        if isinstance(item, dict) and item.get("type") == "function_call"
+    ]
+
+
+def _log_mcp_calls(plain: dict[str, Any]) -> None:
+    for item in plain.get("output", []) or []:
+        if isinstance(item, dict) and item.get("type") == "mcp_call":
+            name = item.get("name")
+            err = item.get("error")
+            if err:
+                logger.warning("MCP tool %r failed via gateway: %s", name, err)
+            else:
+                logger.info("MCP tool (gateway): %r", name)
+
+
+def _output_text(response: Any) -> str:
+    text = getattr(response, "output_text", None)
+    if isinstance(text, str) and text.strip():
+        return text
+    for item in _response_plain(response).get("output", []) or []:
+        if not isinstance(item, dict) or item.get("type") != "message":
             continue
-        filtered.append(td)
-        if name in name_to_route:
-            filtered_route[name] = name_to_route[name]
-    return filtered, filtered_route
+        for part in item.get("content", []) or []:
+            if isinstance(part, dict) and part.get("type") == "output_text":
+                t = part.get("text")
+                if isinstance(t, str) and t.strip():
+                    return t
+    return ""
 
 
-def _scope_github_mcp_args(
-    tool_name: str,
-    args: dict[str, Any],
-    owner: str | None,
-    repo: str | None,
-) -> dict[str, Any]:
-    """Force configured owner/repo on GitHub MCP calls so the model cannot target another repository."""
-    if not owner or not repo or tool_name in LOCAL_TOOL_NAMES:
-        return args
-    out = dict(args)
-    out["owner"] = owner
-    out["repo"] = repo
-    return out
+def _truncate(text: str, limit: int) -> tuple[str, bool]:
+    if limit < 1 or not text or len(text) <= limit:
+        return text, False
+    head = max(1, int(limit * 0.6))
+    tail = max(1, limit - head - 200)
+    out = (
+        text[:head]
+        + f"\n\n... [truncated {len(text) - (head + tail)} chars] ...\n\n"
+        + text[-tail:]
+    )
+    return out[:limit], True
 
 
-def _assistant_to_message_dict(msg: Any) -> dict[str, Any]:
-    out: dict[str, Any] = {"role": "assistant"}
-    if msg.content is not None:
-        if isinstance(msg.content, str):
-            out["content"] = msg.content
-        else:
-            parts = []
-            for block in msg.content:
-                if getattr(block, "text", None):
-                    parts.append(block.text)
-            out["content"] = "\n".join(parts) if parts else None
-    else:
-        out["content"] = None
-
-    if msg.tool_calls:
-        out["tool_calls"] = [
-            {
-                "id": tc.id,
-                "type": "function",
-                "function": {
-                    "name": tc.function.name if tc.function else None,
-                    "arguments": tc.function.arguments if tc.function else "{}",
-                },
-            }
-            for tc in msg.tool_calls
-        ]
-    return out
+def _is_context_length_error(e: Exception) -> bool:
+    s = str(e).lower()
+    return "context length" in s or "input tokens" in s or "maximum input length" in s
 
 
 def run_tool_assisted_fix(
@@ -274,15 +251,31 @@ def run_tool_assisted_fix(
     max_chat_history_chars: int = 350000,
     max_context_retries: int = 1,
 ) -> str:
-    mcp_defs, name_to_route = collect_mcp_tool_definitions(client, tool_group_ids)
-    openai_tools = build_openai_tools_from_defs(mcp_defs) + local_tool_definitions()
-    connectors = [] if uses_legacy_tool_runtime(client) else list_connectors(client)
+    """
+    Run Developer's coding loop via Llama Stack Responses API.
 
-    messages: list[dict[str, Any]] = [
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": user_prompt},
-    ]
+    GitHub MCP tools execute server-side (max_infer_iters). Workspace tools run
+    locally; the loop resumes with function_call_output + previous_response_id.
+    Repo scope is enforced by prompts plus excluding BLOCKED_MCP_TOOLS from allowed_tools.
+    """
+    del max_chat_history_chars  # history stored server-side on Responses chain
 
+    _require_responses_api(client)
+    connector = _resolve_github_connector(client, tool_group_ids)
+    if not connector:
+        raise RuntimeError(
+            f"No GitHub connector for Developer coding loop; check DEVELOPER_TOOL_GROUP_IDS "
+            f"({tool_group_ids!r}) and gateway connectors."
+        )
+
+    if github_owner and github_repo:
+        logger.info(
+            "Developer Responses loop scoped to repository %s/%s (prompt + blocked MCP tools)",
+            github_owner,
+            github_repo,
+        )
+
+    tools = [_mcp_connector_tool(client, connector)] + responses_workspace_tool_definitions()
     dispatch_local: dict[str, Callable[..., str]] = {
         "workspace_read_file": lambda **kw: _local_workspace_read(repo_root, kw["rel_path"]),
         "workspace_write_file": lambda **kw: _local_workspace_write(
@@ -293,184 +286,100 @@ def run_tool_assisted_fix(
         ),
     }
 
-    def _truncate(text: str, limit: int) -> tuple[str, bool]:
-        if limit < 1 or not text or len(text) <= limit:
-            return text, False
-        head = max(1, int(limit * 0.6))
-        tail = max(1, limit - head - 200)
-        out = (
-            text[:head]
-            + f"\n\n... [truncated {len(text) - (head + tail)} chars] ...\n\n"
-            + text[-tail:]
-        )
-        return out[:limit], True
+    def _create_response(
+        *,
+        input_payload: str | list[dict[str, Any]],
+        previous_response_id: str | None = None,
+    ) -> Any:
+        kwargs: dict[str, Any] = {
+            "model": model_id,
+            "input": input_payload,
+            "tools": tools,
+            "max_infer_iters": max_iterations,
+            "temperature": 0.2,
+        }
+        if previous_response_id:
+            kwargs["previous_response_id"] = previous_response_id
+        else:
+            kwargs["instructions"] = system_prompt
+        return client.responses.create(**kwargs)
 
-    def _messages_char_budget(msgs: list[dict[str, Any]]) -> int:
-        total = 0
-        for m in msgs:
-            c = m.get("content")
-            if isinstance(c, str):
-                total += len(c)
-        return total
-
-    def _prune_messages_in_place(msgs: list[dict[str, Any]], target_chars: int) -> int:
-        """
-        Drop oldest tool results first, then oldest assistant messages,
-        while keeping the initial system+user prompts.
-        Returns number of messages removed.
-        """
-        removed = 0
-        if len(msgs) <= 2:
-            return 0
-
-        def budget() -> int:
-            return _messages_char_budget(msgs)
-
-        idx = 2
-        while budget() > target_chars and idx < len(msgs):
-            if msgs[idx].get("role") == "tool":
-                msgs.pop(idx)
-                removed += 1
-                continue
-            idx += 1
-
-        idx = 2
-        while budget() > target_chars and idx < len(msgs):
-            if msgs[idx].get("role") == "assistant":
-                msgs.pop(idx)
-                removed += 1
-                continue
-            idx += 1
-
-        while budget() > target_chars and len(msgs) > 2:
-            msgs.pop(2)
-            removed += 1
-        return removed
-
-    def _is_context_length_error(e: Exception) -> bool:
-        s = str(e).lower()
-        return "context length" in s or "input tokens" in s or "maximum input length" in s
-
-    last_text = ""
     retries_left = max_context_retries
-    i = 0
-    while i < max_iterations:
-        try:
-            resp = client.chat.completions.create(
-                model=model_id,
-                messages=messages,
-                tools=openai_tools,
-                tool_choice="auto",
-                temperature=0.2,
-            )
-        except BadRequestError as e:
-            if retries_left > 0 and _is_context_length_error(e):
-                before = _messages_char_budget(messages)
-                removed = _prune_messages_in_place(
-                    messages, max(20000, int(max_chat_history_chars * 0.7))
-                )
-                after = _messages_char_budget(messages)
-                logger.warning(
-                    "Context limit hit; pruned %s message(s), chars %s -> %s, retrying (%s left)",
-                    removed,
-                    before,
-                    after,
-                    retries_left,
-                )
-                retries_left -= 1
-                continue
-            raise
-        choice = resp.choices[0]
-        msg = choice.message
-        tcalls = getattr(msg, "tool_calls", None) or []
+    client_turns = 0
 
-        if not tcalls:
-            c = getattr(msg, "content", None)
-            if isinstance(c, str):
-                last_text = c
-            elif c is None:
-                last_text = ""
-            else:
-                parts = [getattr(b, "text", "") for b in c if getattr(b, "text", None)]
-                last_text = "\n".join(parts)
-            break
-
-        messages.append(_assistant_to_message_dict(msg))
-
-        for tc in tcalls:
-            fn = getattr(tc, "function", None)
-            if fn is None:
-                continue
-            fname = fn.name or ""
-            raw_args = fn.arguments or "{}"
+    def _start_turn() -> Any:
+        nonlocal retries_left
+        while True:
             try:
-                args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
-            except json.JSONDecodeError:
-                args = {}
-
-            if fname in LOCAL_TOOL_NAMES:
-                try:
-                    fn = dispatch_local[fname]
-                    result_text = fn(**args)
-                except Exception as e:
-                    result_text = f"error: {e}"
-            else:
-                tg = name_to_route.get(fname)
-                if not tg:
-                    result_text = f"unknown tool {fname!r} (not in MCP tool groups)"
-                else:
-                    try:
-                        scoped_args = _scope_github_mcp_args(fname, args, github_owner, github_repo)
-                        if scoped_args != args:
-                            logger.info(
-                                "Scoped MCP tool %r to repository %s/%s (model sent %s)",
-                                fname,
-                                github_owner,
-                                github_repo,
-                                args,
-                            )
-                        inv = invoke_tool(
-                            client,
-                            fname,
-                            scoped_args,
-                            connector_id=tg,
-                            connectors=connectors,
-                        )
-                        if inv.error_message:
-                            result_text = f"error: {inv.error_message}"
-                        else:
-                            result_text = _tool_result_to_text(inv.content)
-                    except Exception as e:
-                        result_text = f"invoke error: {e}"
-
-            raw_len = len(result_text or "")
-            result_text, truncated = _truncate(result_text, max_tool_output_chars)
-            logger.info(
-                "Tool call: %s (chars=%s%s)",
-                fname,
-                raw_len,
-                ", truncated" if truncated else "",
-            )
-
-            messages.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": tc.id or "",
-                    "content": result_text,
-                }
-            )
-
-            if _messages_char_budget(messages) > max_chat_history_chars:
-                removed = _prune_messages_in_place(messages, max_chat_history_chars)
-                if removed:
-                    logger.info(
-                        "Pruned chat history to stay under budget (removed %s message(s))",
-                        removed,
+                return _create_response(input_payload=user_prompt)
+            except BadRequestError as e:
+                if retries_left > 0 and _is_context_length_error(e):
+                    logger.warning(
+                        "Context limit hit on initial Responses request; retrying (%s left)",
+                        retries_left,
                     )
+                    retries_left -= 1
+                    continue
+                raise
 
-        logger.debug("LLM iteration %s completed", i + 1)
-        i += 1
-    else:
-        last_text = last_text or "(max iterations reached)"
+    response = _start_turn()
 
-    return last_text
+    while client_turns < max_iterations:
+        plain = _response_plain(response)
+        _log_mcp_calls(plain)
+
+        fcalls = _extract_function_calls(plain)
+        if fcalls:
+            outputs: list[dict[str, Any]] = []
+            for fc in fcalls:
+                name = str(fc.get("name") or "")
+                call_id = str(fc.get("call_id") or fc.get("id") or "")
+                raw_args = fc.get("arguments") or "{}"
+                try:
+                    args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
+                except json.JSONDecodeError:
+                    args = {}
+                if name in LOCAL_TOOL_NAMES:
+                    try:
+                        result_text = dispatch_local[name](**args)
+                    except Exception as e:
+                        result_text = f"error: {e}"
+                else:
+                    result_text = f"error: unknown local tool {name!r}"
+                raw_len = len(result_text or "")
+                result_text, truncated = _truncate(result_text, max_tool_output_chars)
+                logger.info(
+                    "Workspace tool: %s (chars=%s%s)",
+                    name,
+                    raw_len,
+                    ", truncated" if truncated else "",
+                )
+                outputs.append(
+                    {
+                        "type": "function_call_output",
+                        "call_id": call_id,
+                        "output": result_text,
+                    }
+                )
+
+            client_turns += 1
+            response = _create_response(
+                input_payload=outputs,
+                previous_response_id=response.id,
+            )
+            continue
+
+        text = _output_text(response)
+        if text.strip():
+            return text
+
+        status = plain.get("status")
+        if status == "completed":
+            return text or "(empty model response)"
+        logger.warning(
+            "Responses turn completed without text or function_call (status=%s); stopping",
+            status,
+        )
+        return text or "(empty model response)"
+
+    return _output_text(response) or "(max iterations reached)"

@@ -9,7 +9,7 @@ The model then implements the task in a **local git clone** (branch = **`DEVELOP
 1. Every **`DEVELOPER_POLL_INTERVAL_SECONDS`**, uses **`POST /v1/responses`** with MCP tool **`DEVELOPER_MCP_LIST_ISSUES_TOOL`** (default `list_issues`) with owner/repo/label/state, parses the JSON/text response, and keeps issues that look like GitHub issues (not pull requests).
 2. **Skips** issues already in **`DEVELOPER_STATE_FILE`** under `processed_issues`.
 3. **Clones** via **git** using **`DEVELOPER_GIT_CLONE_URL`** at **`DEVELOPER_GIT_BRANCH`** (`GITHUB_TOKEN` optional for private HTTPS clone).
-4. Runs the **Llama Stack** model with MCP + workspace tools; the model should use **GitHub MCP** for anything that needs GitHub’s API.
+4. Runs a **Llama Stack Responses API** coding loop (GitHub MCP server-side + local workspace tools); the model should edit under the clone and use GitHub MCP only for the configured repository.
 5. If **`GITHUB_TOKEN`** is set and **`DEVELOPER_DRY_RUN_NO_PR`** is false: **commit + push** the feature branch, then open the PR via **Responses API** + MCP tool **`DEVELOPER_MCP_CREATE_PULL_REQUEST_TOOL`** (default `create_pull_request`) (**base** = **`DEVELOPER_GIT_BRANCH`**). Optional **`DEVELOPER_MCP_*_EXTRA_JSON`** merges extra kwargs for your MCP server’s schema.
 
 ## Prerequisites

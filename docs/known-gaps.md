@@ -10,10 +10,10 @@ The Developer agent (`apps/developer-agent/`) does not yet match the factory rul
 |-----|----------|---------------|
 | **Git clone reads GitHub directly** | `main.py` → `git_repo.clone_repository()` (Developer + Scribe) | Remove git clone; fetch repo content via GitHub MCP through the gateway |
 | **Git push writes GitHub directly** | `main.py` → `git_repo.commit_branch_and_push()` when `GITHUB_TOKEN` is set | Remove git push; publish branches and files via GitHub MCP through the gateway |
-| **MCP tool calls bypass Llama Stack on 0.7.x** | `connector_tools.invoke_mcp_on_connector()` in **Developer** chat loop | Route remaining invokes through Responses API MCP tools |
+| ~~**MCP tool calls bypass Llama Stack on 0.7.x**~~ | ~~`connector_tools.invoke_mcp_on_connector()` in **Developer** chat loop~~ | **Fixed:** coding loop uses Responses API; MCP server-side, workspace tools via `function_call_output` resume |
 | ~~**Poll bypasses Llama Stack**~~ | ~~Developer poll called github-mcp directly~~ | **Fixed:** Developer poll uses `POST /v1/responses` with MCP tool config |
 | ~~**Single-shot GitHub MCP bypasses stack**~~ | ~~Developer PR create + Scribe issue create used direct MCP POST~~ | **Fixed:** PR and issue creation use `POST /v1/responses` |
-| **Stale README** | `apps/developer-agent/README.md` claims `tool_runtime.invoke_tool` and git-only token scope | Update after code changes; align with root `README.md` gateway model |
+| **Stale README** | `apps/developer-agent/README.md` may lag code | Keep README aligned after gateway migrations |
 
 **Audit date:** 2026-07-15  
 **Target stack:** Llama Stack 0.7.x on OpenShift AI 3.4
