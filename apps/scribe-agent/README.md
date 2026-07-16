@@ -8,7 +8,7 @@ Scribe is the **only** factory agent with direct filesystem access to the shared
 
 1. **Spec collector** saves `spec-<timestamp>.txt` under `/app/specs`.
 2. Scribe polls `/app/specs` every `SCRIBE_POLL_INTERVAL_SECONDS` for new `*.txt` content (deduped by SHA-256 in `SCRIBE_STATE_FILE`).
-3. For each new file: optional shallow **git clone** for README context, **Llama Stack** chat loop with GitHub MCP + workspace tools, JSON issue plan.
+3. For each new file: optional shallow **git clone** for README context, **Llama Stack Responses API** research loop (GitHub MCP server-side + workspace tools), JSON issue plan.
 4. Creates issues via **Responses API** + GitHub MCP (`issue_write` by default).
 
 ## Prerequisites
@@ -64,12 +64,11 @@ Set `BUILD_SCRIBE_AGENT=0` to skip the image build. Override repo settings via `
 |-----------|-------------|
 | **Spec collector** | Writes `spec-*.txt` to same PVC |
 | **Developer agent** | Picks up issues with label `agent` |
-| **AI gateway** | Inference + GitHub MCP for research and issue creation |
+| **AI gateway** | Inference + GitHub MCP (Responses API) for research and issue creation |
 
 ## Known gaps
 
 - **Git clone** uses direct HTTPS to GitHub for README context (same as Developer agent).
-- **Research chat loop** still uses client-side MCP routing on 0.7.x — see `docs/known-gaps.md`.
 
 ## Layout
 
@@ -77,8 +76,8 @@ Set `BUILD_SCRIBE_AGENT=0` to skip the image build. Override repo settings via `
 |------|------|
 | `src/scribe_agent/main.py` | Poll loop, orchestration |
 | `src/scribe_agent/mcp_github.py` | GitHub issue creation via gateway |
-| `src/scribe_agent/connector_tools.py` | Connectors API + MCP invoke (0.7.x) |
-| `src/scribe_agent/llama_tools.py` | Chat loop with MCP + workspace tools |
+| `src/scribe_agent/llama_tools.py` | Responses API research loop (MCP + workspace tools) |
+| `src/scribe_agent/connector_tools.py` | Connectors API (discovery; research no longer direct MCP invoke) |
 | `src/scribe_agent/git_repo.py` | Shallow clone for context |
 | `src/scribe_agent/state_store.py` | Content-hash dedup |
 | `deploy/openshift.yaml` | Deployment + ConfigMap + PVC mount |
