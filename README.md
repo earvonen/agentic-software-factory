@@ -138,11 +138,14 @@ Before running the install script, ensure you have:
    | `BUILD_DEVELOPER_AGENT` | No | Build and push Developer image from `apps/developer-agent` (default `1`) |
    | `BUILD_SPEC_COLLECTOR` | No | Build and push Spec collector image from `apps/spec-collector` (default `1`) |
    | `BUILD_SCRIBE_AGENT` | No | Build and push Scribe agent image from `apps/scribe-agent` (default `1`) |
+   | `BUILD_REVIEW_AGENT` | No | Build and push Review agent image from `apps/review-agent` (default `1`) |
    | `DEVELOPER_GIT_CLONE_URL` | No | Override target repo in Developer agent ConfigMap |
    | `DEVELOPER_GIT_BRANCH` | No | Override target branch |
    | `DEVELOPER_ISSUE_LABEL` | No | Override issue label filter |
    | `SCRIBE_GIT_CLONE_URL` | No | Override Scribe target repo (defaults to `DEVELOPER_GIT_CLONE_URL`) |
    | `SCRIBE_GIT_BRANCH` | No | Override Scribe target branch (defaults to `DEVELOPER_GIT_BRANCH`) |
+   | `REVIEW_GIT_CLONE_URL` | No | Override Review target repo (defaults to `DEVELOPER_GIT_CLONE_URL`) |
+   | `REVIEW_GIT_BRANCH` | No | Override Review PR base branch (defaults to `DEVELOPER_GIT_BRANCH`) |
 
 3. Deploy the stack:
 
@@ -151,7 +154,7 @@ Before running the install script, ensure you have:
    ./deploy/deploy.sh
    ```
 
-   The deploy script applies the AI gateway (Llama Stack + MCP servers; MCP connectors come from `config.yaml`) with your `GITHUB_PAT` and `VLLM_URL`, provisions the shared requirements PVC, builds and deploys the **spec collector** (unless `BUILD_SPEC_COLLECTOR=0`), builds and deploys the **Scribe** agent (unless `BUILD_SCRIBE_AGENT=0`), builds the Developer agent image (unless `BUILD_DEVELOPER_AGENT=0`), and applies the Developer agent. Optional agent egress NetworkPolicies live in `deploy/agent-network-policies.yaml` (apply manually; see `docs/known-gaps.md`).
+   The deploy script applies the AI gateway (Llama Stack + MCP servers; MCP connectors come from `config.yaml`) with your `GITHUB_PAT` and `VLLM_URL`, provisions the shared requirements PVC, builds and deploys the **spec collector** (unless `BUILD_SPEC_COLLECTOR=0`), builds and deploys the **Scribe** agent (unless `BUILD_SCRIBE_AGENT=0`), builds and deploys the **Developer** agent (unless `BUILD_DEVELOPER_AGENT=0`), and builds and deploys the **Review** agent (unless `BUILD_REVIEW_AGENT=0`). Optional agent egress NetworkPolicies live in `deploy/agent-network-policies.yaml` (apply manually; see `docs/known-gaps.md`).
 
 ### Validating the deployment
 
@@ -172,7 +175,9 @@ Before running the install script, ensure you have:
 
 3. Label an issue for the Developer agent and confirm a pull request appears on the configured repository.
 
-4. Run bundled Llama Stack + MCP smoke tests:
+4. Confirm the **Review** agent merges (or dry-runs) the PR when it matches the linked issue (`oc logs -l app=review-agent -n agentic-demo`).
+
+5. Run bundled Llama Stack + MCP smoke tests:
 
    ```bash
    cd apps/llama-stack-kube-github
@@ -181,7 +186,7 @@ Before running the install script, ensure you have:
    ./call-llama-with-kubernetes.sh
    ```
 
-5. Confirm the **Rummager** agent files GitHub issues when error lines appear in demo application logs (queried via **Kubernetes MCP** through the gateway, once that agent is deployed).
+6. Confirm the **Rummager** agent files GitHub issues when error lines appear in demo application logs (queried via **Kubernetes MCP** through the gateway, once that agent is deployed).
 
 **AI transparency in the UI:** The browser and screensaver surfaces that display AI-generated summaries or recommendations must label that content as AI-generated and show a persistent reminder to verify accuracy before acting on it. Implement visible badges or inline notices near every AI-produced element—not a one-time dismissible dialog.
 
@@ -204,9 +209,9 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 ├── apps/
 │   ├── llama-stack-kube-github/   # AI gateway: Llama Stack + vLLM + GitHub/K8s MCP
 │   ├── developer-agent/           # Developer agent (issue → PR)
+│   ├── review-agent/              # Review agent (PR → merge when spec matches)
 │   ├── spec-collector/            # Requirement capture UI → shared PVC
 │   ├── scribe-agent/              # PV text → GitHub issues
-│   ├── review-agent/              # (planned) PR review and merge
 │   ├── fixer-agent/               # (planned) Tekton failure → fix PR
 │   ├── rummager-agent/            # (planned) log errors → GitHub issues
 │   └── screensaver-demo/          # (planned) retro demo application
@@ -238,6 +243,7 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 | **Spec collector** | Requirement text → shared PVC | Browser UI; writes `spec-*.txt` to `factory-requirements` for Scribe. No gateway access. |
 | **Scribe** | PV text → GitHub issues | **Only agent with direct filesystem access:** reads the shared PV mount. Uses the gateway for LLM parsing and GitHub MCP issue creation. |
 | **Developer** | Labeled issues → pull requests | Uses the gateway exclusively for the coding loop and GitHub MCP. |
+| **Review** | Open PRs → merge when spec matches | Uses the gateway for PR/issue context and merge; no git clone. |
 | **Review** | Open PRs → merge when spec matches | Uses the gateway exclusively for diff analysis and GitHub MCP approve/merge |
 | **Fixer** | Failed Tekton runs → fix PR | Uses the gateway for RCA, **Kubernetes MCP** (Tekton/pipeline status), and **GitHub MCP** (fix pull request) |
 | **Rummager** | Error logs → GitHub issues | Uses the gateway for RCA, **Kubernetes MCP** (application logs), and **GitHub MCP** (issue filing) |

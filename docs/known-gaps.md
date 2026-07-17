@@ -28,6 +28,15 @@ Scribe (`apps/scribe-agent/`) reads the shared PVC at `/app/specs` (correct fact
 | ~~**Issue create via direct MCP POST**~~ | ~~`create_issue_via_mcp`~~ | **Fixed:** Responses API |
 | ~~**Chat loop uses client-side MCP**~~ | ~~research loop~~ | **Fixed:** Responses API |
 
+## Review agent — gateway compliance
+
+Review (`apps/review-agent/`) polls open PRs, compares them to linked issues, and merges via Llama Stack Responses API. No git clone; empty workspace staging only.
+
+| Gap | Location | Fix direction |
+|-----|----------|---------------|
+| ~~**Git clone of PR head**~~ | ~~standalone review-agent `clone_repository`~~ | **Fixed:** empty workspace; diffs via GitHub MCP |
+| ~~**Chat Completions + client-side invoke_tool**~~ | ~~standalone review-agent~~ | **Fixed:** Responses API (poll, read, review loop, merge) |
+
 ## Agent network isolation
 
 Agents have **no direct GitHub client code** (no git clone/push; GitHub only via Llama Stack). Optional egress hardening lives in `deploy/agent-network-policies.yaml` (DNS 53+5353 + TCP **8321** in-namespace). **Not applied by `deploy/deploy.sh`** — apply manually when desired:
@@ -44,13 +53,14 @@ oc apply -f deploy/agent-network-policies.yaml -n agentic-demo
 
 ## Quickstart publication (ongoing)
 
-See root `README.md` and [rh-ai-quickstart CONTRIBUTING](https://github.com/rh-ai-quickstart/ai-quickstart-contrib/blob/main/CONTRIBUTING.md). Outstanding blockers include missing agents (Review, Fixer, Rummager), screensaver demo packaging, and “See it in action” demo assets.
+See root `README.md` and [rh-ai-quickstart CONTRIBUTING](https://github.com/rh-ai-quickstart/ai-quickstart-contrib/blob/main/CONTRIBUTING.md). Outstanding blockers include missing agents (Fixer, Rummager), screensaver demo packaging, and “See it in action” demo assets.
 
 | Item | Status |
 |------|--------|
 | **Spec collector** (`apps/spec-collector/`) | Implemented; deploy via `deploy/deploy.sh` + `factory-requirements` PVC |
 | **Scribe agent** (`apps/scribe-agent/`) | Implemented; reads shared PVC, creates GitHub issues via gateway |
 | **Developer agent** (`apps/developer-agent/`) | Implemented; issues → PRs via gateway only (no direct GitHub egress) |
+| **Review agent** (`apps/review-agent/`) | Implemented; open PRs → merge when linked issue is satisfied |
 | **Agent NetworkPolicies** | Optional (`deploy/agent-network-policies.yaml`); not applied by `deploy.sh` |
 | **Scribe → Developer path** | Validated (issue #129 → PR #130), including under optional NetworkPolicies |
-| **Unified deploy** | Gateway + spec collector + Scribe + Developer |
+| **Unified deploy** | Gateway + spec collector + Scribe + Developer + Review |

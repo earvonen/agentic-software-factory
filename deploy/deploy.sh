@@ -5,7 +5,7 @@
 #   GITHUB_PAT   Raw GitHub PAT for github-mcp (no "Bearer " prefix)
 #   VLLM_URL     OpenAI-compatible vLLM base URL, must end with /v1
 #
-# Deploys: AI gateway, shared requirements PVC, spec collector, scribe agent, developer agent.
+# Deploys: AI gateway, shared requirements PVC, spec collector, scribe, developer, review agents.
 #
 # Usage:
 #   cp deploy/env.example deploy/.env   # edit values
@@ -271,6 +271,58 @@ build_developer_agent_image() {
   oc start-build developer-agent --from-dir="${app_dir}" --follow -n "${namespace}"
 }
 
+apply_review_agent() {
+  local namespace="$1"
+  local manifest="${ROOT}/apps/review-agent/deploy/openshift.yaml"
+  local tmp
+  tmp="$(mktemp)"
+
+  python3 - "${manifest}" "${tmp}" \
+    "${REVIEW_GIT_CLONE_URL:-${DEVELOPER_GIT_CLONE_URL:-}}" \
+    "${REVIEW_GIT_BRANCH:-${DEVELOPER_GIT_BRANCH:-}}" <<'PY'
+import sys
+from pathlib import Path
+
+src, dest = Path(sys.argv[1]), Path(sys.argv[2])
+clone_url, branch = sys.argv[3:5]
+text = src.read_text().splitlines()
+out = []
+for line in text:
+    if clone_url and "REVIEW_GIT_CLONE_URL:" in line:
+        out.append(f'  REVIEW_GIT_CLONE_URL: "{clone_url}"')
+    elif branch and "REVIEW_GIT_BRANCH:" in line:
+        out.append(f'  REVIEW_GIT_BRANCH: "{branch}"')
+    else:
+        out.append(line)
+dest.write_text("\n".join(out) + "\n")
+PY
+
+  echo "==> Applying Review agent manifests" >&2
+  oc apply -f "${tmp}" -n "${namespace}"
+  rm -f "${tmp}"
+}
+
+build_review_agent_image() {
+  local namespace="$1"
+  local app_dir="${ROOT}/apps/review-agent"
+
+  echo "==> Building Review agent image into namespace ${namespace}" >&2
+  oc apply -f "${app_dir}/deploy/imagestream.yaml" -n "${namespace}"
+
+  if ! oc get buildconfig review-agent -n "${namespace}" >/dev/null 2>&1; then
+    oc new-build --binary \
+      --name=review-agent \
+      --to=review-agent:latest \
+      -n "${namespace}" \
+      --strategy=docker
+  fi
+
+  oc patch buildconfig review-agent -n "${namespace}" --type=merge -p \
+    '{"spec":{"strategy":{"dockerStrategy":{"dockerfilePath":"Containerfile"}}}}'
+
+  oc start-build review-agent --from-dir="${app_dir}" --follow -n "${namespace}"
+}
+
 load_deploy_env
 require_oc
 
@@ -281,6 +333,7 @@ VLLM_API_TOKEN="${VLLM_API_TOKEN:-fake}"
 BUILD_DEVELOPER_AGENT="${BUILD_DEVELOPER_AGENT:-1}"
 BUILD_SPEC_COLLECTOR="${BUILD_SPEC_COLLECTOR:-1}"
 BUILD_SCRIBE_AGENT="${BUILD_SCRIBE_AGENT:-1}"
+BUILD_REVIEW_AGENT="${BUILD_REVIEW_AGENT:-1}"
 
 require_env GITHUB_PAT
 require_env VLLM_URL
@@ -326,6 +379,14 @@ else
 fi
 
 apply_developer_agent "${NAMESPACE}"
+
+if [[ "${BUILD_REVIEW_AGENT}" == "1" ]]; then
+  build_review_agent_image "${NAMESPACE}"
+else
+  echo "==> Skipping Review agent image build (BUILD_REVIEW_AGENT=${BUILD_REVIEW_AGENT})" >&2
+fi
+
+apply_review_agent "${NAMESPACE}"
 
 echo "==> Deployment complete. Resources in ${NAMESPACE}:" >&2
 oc get deploy,pods,svc,route -n "${NAMESPACE}" 2>/dev/null || true
