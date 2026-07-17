@@ -137,7 +137,7 @@ def responses_workspace_tool_definitions() -> list[dict[str, Any]]:
         {
             "type": "function",
             "name": "workspace_list_files",
-            "description": "List files under the cloned repository workspace (excluding .git).",
+            "description": "List files under the local workspace (excluding dotfiles).",
             "parameters": {
                 "type": "object",
                 "properties": {

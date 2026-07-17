@@ -7,7 +7,12 @@ from typing import Any, Callable
 
 from llama_stack_client import BadRequestError, LlamaStackClient
 
-from scribe_agent.connector_tools import ConnectorInfo, list_connectors, resolve_connector
+from scribe_agent.connector_tools import (
+    ConnectorInfo,
+    list_connector_tools,
+    list_connectors,
+    resolve_connector,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +21,14 @@ LOCAL_TOOL_NAMES = frozenset(
         "workspace_read_file",
         "workspace_write_file",
         "workspace_list_files",
+    }
+)
+
+# Issue-creation tools belong in the post-loop create_issue_via_mcp path (labels, dry-run).
+BLOCKED_MCP_TOOLS = frozenset(
+    {
+        "issue_write",
+        "create_issue",
     }
 )
 
@@ -39,14 +52,40 @@ def _resolve_github_connector(
     return None
 
 
-def _mcp_connector_tool(connector: ConnectorInfo) -> dict[str, Any]:
-    return {
+def _mcp_connector_tool(
+    client: LlamaStackClient,
+    connector: ConnectorInfo,
+) -> dict[str, Any]:
+    """Build Responses MCP tool config; exclude issue-creation tools during research."""
+    tool: dict[str, Any] = {
         "type": "mcp",
         "connector_id": connector.connector_id,
         "server_label": connector.connector_id,
         "server_url": connector.url,
         "require_approval": "never",
     }
+    try:
+        defs = list_connector_tools(client, connector.connector_id)
+    except Exception as e:
+        logger.warning(
+            "Could not list connector tools for %r; allowing all MCP tools: %s",
+            connector.connector_id,
+            e,
+        )
+        return tool
+
+    allowed: list[str] = []
+    for td in defs:
+        if td.name in BLOCKED_MCP_TOOLS:
+            logger.info(
+                "Excluding MCP tool %r (issue create runs after research loop)",
+                td.name,
+            )
+            continue
+        allowed.append(td.name)
+    if allowed:
+        tool["allowed_tools"] = allowed
+    return tool
 
 
 def _safe_rel_path(repo_root: Path, rel: str) -> Path:
@@ -99,7 +138,7 @@ def responses_workspace_tool_definitions() -> list[dict[str, Any]]:
         {
             "type": "function",
             "name": "workspace_list_files",
-            "description": "List files under the cloned repository workspace (excluding .git).",
+            "description": "List files under the local workspace (excluding dotfiles).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -227,7 +266,7 @@ def run_tool_assisted_fix(
             f"({tool_group_ids!r}) and gateway connectors."
         )
 
-    tools = [_mcp_connector_tool(connector)] + responses_workspace_tool_definitions()
+    tools = [_mcp_connector_tool(client, connector)] + responses_workspace_tool_definitions()
     dispatch_local: dict[str, Callable[..., str]] = {
         "workspace_read_file": lambda **kw: _local_workspace_read(repo_root, kw["rel_path"]),
         "workspace_write_file": lambda **kw: _local_workspace_write(

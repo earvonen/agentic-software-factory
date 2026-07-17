@@ -2,39 +2,55 @@
 
 Tracked architecture and quickstart items to resolve before publication. Revisit after each monorepo change.
 
-## Developer agent — gateway compliance (must fix)
+## Developer agent — gateway compliance
 
-The Developer agent (`apps/developer-agent/`) does not yet match the factory rule that **all GitHub and cluster access goes through the Llama Stack AI gateway** (`apps/llama-stack-kube-github/`). Only the Scribe agent may use direct filesystem access (shared PV).
+The Developer agent (`apps/developer-agent/`) reaches GitHub only through the Llama Stack AI gateway (`apps/llama-stack-kube-github/`). Workspace directories are local staging only (no git clone/push).
 
 | Gap | Location | Fix direction |
 |-----|----------|---------------|
-| **Git clone reads GitHub directly** | `main.py` → `git_repo.clone_repository()` (Developer + Scribe) | Remove git clone; fetch repo content via GitHub MCP through the gateway |
-| **Git push writes GitHub directly** | `main.py` → `git_repo.commit_branch_and_push()` when `GITHUB_TOKEN` is set | Remove git push; publish branches and files via GitHub MCP through the gateway |
-| ~~**MCP tool calls bypass Llama Stack on 0.7.x**~~ | ~~`connector_tools.invoke_mcp_on_connector()` in **Developer** chat loop~~ | **Fixed:** coding loop uses Responses API; MCP server-side, workspace tools via `function_call_output` resume |
-| ~~**Poll bypasses Llama Stack**~~ | ~~Developer poll called github-mcp directly~~ | **Fixed:** Developer poll uses `POST /v1/responses` with MCP tool config |
-| ~~**Single-shot GitHub MCP bypasses stack**~~ | ~~Developer PR create + Scribe issue create used direct MCP POST~~ | **Fixed:** PR and issue creation use `POST /v1/responses` |
-| **Stale README** | `apps/developer-agent/README.md` may lag code | Keep README aligned after gateway migrations |
+| ~~**Git clone reads GitHub directly**~~ | ~~`git_repo.clone_repository()`~~ | **Fixed:** empty workspace; repo context via GitHub MCP |
+| ~~**Git push writes GitHub directly**~~ | ~~`commit_branch_and_push()`~~ | **Fixed:** publish via GitHub MCP in Responses loop |
+| ~~**MCP tool calls bypass Llama Stack on 0.7.x**~~ | ~~Developer chat loop~~ | **Fixed:** Responses API |
+| ~~**Poll bypasses Llama Stack**~~ | ~~Developer poll~~ | **Fixed:** Responses API |
+| ~~**Single-shot GitHub MCP bypasses stack**~~ | ~~PR create~~ | **Fixed:** Responses API |
 
-**Audit date:** 2026-07-15  
+**Audit date:** 2026-07-17  
 **Target stack:** Llama Stack 0.7.x on OpenShift AI 3.4
 
-## Scribe agent — gateway compliance (partial)
+## Scribe agent — gateway compliance
 
-Scribe (`apps/scribe-agent/`) reads the shared PVC at `/app/specs` (correct factory pattern). GitHub issue creation and the research loop use the Responses API on 0.7.x; workspace file tools still run in the agent pod.
+Scribe (`apps/scribe-agent/`) reads the shared PVC at `/app/specs` (correct factory pattern). All GitHub access goes through Llama Stack Responses API.
 
 | Gap | Location | Fix direction |
 |-----|----------|---------------|
-| **Git clone reads GitHub directly** | `git_repo.clone_repository()` for README context | Same as Developer — GitHub MCP through gateway |
-| **Research loop may create issues itself** | Model calls `issue_write` during Responses research instead of returning JSON for `create_issue_via_mcp` | **Todo:** exclude create tools from research MCP `allowed_tools`, and/or retry when `_parse_issue_plan` fails; today issues can still be filed but skip labels/dry-run/body formatting |
-| ~~**Issue create via direct MCP POST**~~ | ~~`connector_tools.invoke_mcp_on_connector()` on 0.7.x~~ | **Fixed:** `create_issue_via_mcp` uses `POST /v1/responses` |
-| ~~**Chat loop uses client-side MCP**~~ | ~~`llama_tools.run_tool_assisted_fix()`~~ | **Fixed:** research loop uses Responses API; MCP server-side, workspace tools via `function_call_output` resume |
+| ~~**Git clone reads GitHub directly**~~ | ~~`git_repo.clone_repository()`~~ | **Fixed:** empty workspace; repo context via GitHub MCP |
+| ~~**Research loop may create issues itself**~~ | ~~Model calls `issue_write` during research~~ | **Fixed:** `issue_write` / `create_issue` excluded from research `allowed_tools` |
+| ~~**Issue create via direct MCP POST**~~ | ~~`create_issue_via_mcp`~~ | **Fixed:** Responses API |
+| ~~**Chat loop uses client-side MCP**~~ | ~~research loop~~ | **Fixed:** Responses API |
+
+## Agent network isolation
+
+Agents have **no direct GitHub client code** (no git clone/push; GitHub only via Llama Stack). Optional egress hardening lives in `deploy/agent-network-policies.yaml` (DNS 53+5353 + TCP **8321** in-namespace). **Not applied by `deploy/deploy.sh`** — apply manually when desired:
+
+```bash
+oc apply -f deploy/agent-network-policies.yaml -n agentic-demo
+```
+
+| Gap | Location | Fix direction |
+|-----|----------|---------------|
+| ~~**Agent pods could reach github.com**~~ | git clone / git push | **Fixed:** removed from agent code; GitHub only via gateway |
+| ~~**Egress NetworkPolicy broke DNS**~~ | OpenShift CoreDNS uses pod port **5353** | **Fixed:** optional manifest allows DNS 53+5353 to `openshift-dns` |
+| ~~**End-to-end validation under policy**~~ | Cluster | **Fixed (2026-07-16):** spec → Scribe issue #129 → Developer [PR #130](https://github.com/earvonen/redhat-screensaver/pull/130) with policies applied |
 
 ## Quickstart publication (ongoing)
 
-See root `README.md` and [rh-ai-quickstart CONTRIBUTING](https://github.com/rh-ai-quickstart/ai-quickstart-contrib/blob/main/CONTRIBUTING.md). Outstanding blockers include missing agents (Review, Fixer, Rummager), screensaver demo, end-to-end validation, and “See it in action” demo assets.
+See root `README.md` and [rh-ai-quickstart CONTRIBUTING](https://github.com/rh-ai-quickstart/ai-quickstart-contrib/blob/main/CONTRIBUTING.md). Outstanding blockers include missing agents (Review, Fixer, Rummager), screensaver demo packaging, and “See it in action” demo assets.
 
 | Item | Status |
 |------|--------|
 | **Spec collector** (`apps/spec-collector/`) | Implemented; deploy via `deploy/deploy.sh` + `factory-requirements` PVC |
 | **Scribe agent** (`apps/scribe-agent/`) | Implemented; reads shared PVC, creates GitHub issues via gateway |
+| **Developer agent** (`apps/developer-agent/`) | Implemented; issues → PRs via gateway only (no direct GitHub egress) |
+| **Agent NetworkPolicies** | Optional (`deploy/agent-network-policies.yaml`); not applied by `deploy.sh` |
+| **Scribe → Developer path** | Validated (issue #129 → PR #130), including under optional NetworkPolicies |
 | **Unified deploy** | Gateway + spec collector + Scribe + Developer |

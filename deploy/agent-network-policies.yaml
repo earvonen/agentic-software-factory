@@ -1,0 +1,99 @@
+# Optional factory-agent egress NetworkPolicies (not applied by deploy/deploy.sh).
+# Apply manually when you want agents limited to Llama Stack + cluster DNS:
+#   oc apply -f deploy/agent-network-policies.yaml -n <namespace>
+#
+# Requires a CNI that enforces NetworkPolicy (OpenShift OVN/SDN).
+#
+# OpenShift CoreDNS pods listen on 5353; Service dns-default maps 53→5353.
+# OVN often evaluates egress NetworkPolicy after DNAT, so allowing only port
+# 53 is not enough — include 5353 to openshift-dns as well.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: developer-agent-egress
+spec:
+  podSelector:
+    matchLabels:
+      app: developer-agent
+  policyTypes:
+    - Egress
+  egress:
+    # OpenShift DNS (Service :53 → pod :5353)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+        - protocol: UDP
+          port: 5353
+        - protocol: TCP
+          port: 5353
+    # NodeLocal DNSCache (link-local), when enabled
+    - to:
+        - ipBlock:
+            cidr: 169.254.0.0/16
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Pre-DNAT fallback (ClusterIP :53)
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Llama Stack (same namespace)
+    - to:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 8321
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: scribe-agent-egress
+spec:
+  podSelector:
+    matchLabels:
+      app: scribe-agent
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+        - protocol: UDP
+          port: 5353
+        - protocol: TCP
+          port: 5353
+    - to:
+        - ipBlock:
+            cidr: 169.254.0.0/16
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 8321

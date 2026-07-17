@@ -16,7 +16,7 @@ data:
   DEVELOPER_STATE_FILE: "/var/lib/developer-agent/state.json"
   DEVELOPER_WORKSPACE_ROOT: "/var/lib/developer-agent/workspaces"
   LLAMA_STACK_BASE_URL: "http://llamastack-service:8321"
-  # GitHub auth/PAT may also be used by the GitHub MCP server registered with Llama Stack.
+  # GitHub PAT is configured on github-mcp (gateway side), not in this agent pod.
   DEVELOPER_TOOL_GROUP_IDS: "mcp-github"
   # MCP tool names must match your GitHub MCP server (defaults shown).
   # DEVELOPER_MCP_LIST_ISSUES_TOOL: "list_issues"
@@ -54,12 +54,6 @@ spec:
           env:
             - name: HOME
               value: /var/lib/developer-agent
-            # Optional: GITHUB_TOKEN for private HTTPS git clone/push (not GitHub REST)
-            # - name: GITHUB_TOKEN
-            #   valueFrom:
-            #     secretKeyRef:
-            #       name: developer-agent-github
-            #       key: token
             # - name: LLAMA_STACK_API_KEY
             #   valueFrom:
             #     secretKeyRef:

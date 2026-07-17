@@ -33,12 +33,12 @@ class Settings(BaseSettings):
 
     git_clone_url: str = Field(
         ...,
-        description="HTTPS or SSH clone URL for the GitHub repository (target for new issues)",
+        description="HTTPS or SSH URL used to derive GitHub owner/repo (not fetched directly by the agent)",
         validation_alias="SCRIBE_GIT_CLONE_URL",
     )
     git_branch: str = Field(
         ...,
-        description="Branch to check out in the local clone (context for README/docs)",
+        description="Default branch name for GitHub MCP context",
         validation_alias="SCRIBE_GIT_BRANCH",
     )
 
@@ -94,14 +94,12 @@ class Settings(BaseSettings):
     github_token: str | None = Field(
         None,
         validation_alias="GITHUB_TOKEN",
-        description="Optional: HTTPS git clone for local context (not GitHub REST from this app).",
+        description="Ignored: agents have no direct GitHub network access (use MCP via Llama Stack).",
     )
-    git_clone_depth: int = Field(50, validation_alias="SCRIBE_GIT_CLONE_DEPTH")
     workspace_root: str = Field("/tmp/scribe-workspaces", validation_alias="SCRIBE_WORKSPACE_ROOT")
 
     max_llm_iterations: int = Field(40, validation_alias="SCRIBE_MAX_LLM_ITERATIONS")
     max_source_text_chars: int = Field(120_000, validation_alias="SCRIBE_MAX_SOURCE_TEXT_CHARS")
-    readme_excerpt_chars: int = Field(24_000, validation_alias="SCRIBE_README_EXCERPT_CHARS")
 
     dry_run_no_issues: bool = Field(False, validation_alias="SCRIBE_DRY_RUN_NO_ISSUES")
 
@@ -109,14 +107,14 @@ class Settings(BaseSettings):
     def tool_group_id_list(self) -> list[str]:
         return [x.strip() for x in self.tool_group_ids.split(",") if x.strip()]
 
-    @field_validator("poll_interval_seconds", "git_clone_depth", "max_llm_iterations")
+    @field_validator("poll_interval_seconds", "max_llm_iterations")
     @classmethod
     def _positive(cls, v: int) -> int:
         if v < 1:
             raise ValueError("must be >= 1")
         return v
 
-    @field_validator("max_source_text_chars", "readme_excerpt_chars")
+    @field_validator("max_source_text_chars")
     @classmethod
     def _non_negative_size(cls, v: int) -> int:
         if v < 0:

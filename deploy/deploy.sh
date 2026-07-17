@@ -193,10 +193,6 @@ PY
   echo "==> Applying Scribe agent manifests" >&2
   oc apply -f "${tmp}" -n "${namespace}"
   rm -f "${tmp}"
-
-  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
-    oc set env deployment/scribe-agent -n "${namespace}" "GITHUB_TOKEN=${GITHUB_TOKEN}" --containers=scribe-agent
-  fi
 }
 
 build_scribe_agent_image() {
@@ -252,10 +248,6 @@ PY
   echo "==> Applying Developer agent manifests" >&2
   oc apply -f "${tmp}" -n "${namespace}"
   rm -f "${tmp}"
-
-  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
-    oc set env deployment/developer-agent -n "${namespace}" "GITHUB_TOKEN=${GITHUB_TOKEN}" --containers=developer-agent
-  fi
 }
 
 build_developer_agent_image() {

@@ -63,12 +63,6 @@ spec:
           env:
             - name: HOME
               value: /app/specs/.scribe
-            # Optional: GITHUB_TOKEN for private HTTPS git clone (not GitHub REST)
-            # - name: GITHUB_TOKEN
-            #   valueFrom:
-            #     secretKeyRef:
-            #       name: scribe-agent-github
-            #       key: token
           volumeMounts:
             - name: requirements
               mountPath: /app/specs

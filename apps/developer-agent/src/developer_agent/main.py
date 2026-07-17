@@ -16,13 +16,7 @@ from developer_agent.connector_tools import (
     list_connectors,
     resolve_connector,
 )
-from developer_agent.git_repo import (
-    GitSource,
-    clone_repository,
-    commit_branch_and_push,
-    git_repo_summary,
-    git_source_from_clone_url,
-)
+from developer_agent.git_repo import GitSource, git_source_from_clone_url
 from developer_agent.mcp_github import (
     GitHubIssue,
     create_pull_request_via_mcp,
@@ -36,20 +30,21 @@ logger = logging.getLogger(__name__)
 def build_system_prompt(owner: str, repo: str, branch: str) -> str:
     return f"""You are an expert software engineer running inside **Developer**, an automated coding agent.
 
-You are given a **GitHub issue** for repository **`{owner}/{repo}`** (branch **`{branch}`**). A **local Git
-clone** of that repository on branch **`{branch}`** is available under workspace tools.
+You are given a **GitHub issue** for repository **`{owner}/{repo}`** (branch **`{branch}`**). A **local workspace**
+directory is available for staging edits via workspace tools. The agent has **no direct network access to GitHub**;
+all repository reads and publishes go through **GitHub MCP** via the Llama Stack gateway.
 
 **Repository scope (mandatory):** You may **only** read or modify **`{owner}/{repo}`**. Every GitHub MCP tool call
 must use `owner="{owner}"` and `repo="{repo}"`. Do **not** search for other repositories, fork, or create repos.
-Local edits belong in the provided clone only.
 
 Your goals:
 1. Understand the task from the issue. Ask yourself what code or documentation changes are needed.
-2. Use **GitHub MCP tools** only for **`{owner}/{repo}`** when you need context beyond the clone. Use
-   `workspace_list_files`, `workspace_read_file`, and `workspace_write_file` under the clone for local edits.
+2. Use **GitHub MCP tools** for **`{owner}/{repo}`** to read existing files, branches, and context. Use
+   `workspace_list_files`, `workspace_read_file`, and `workspace_write_file` to stage edits locally when helpful.
 3. Implement the task with **minimal, correct changes**—prefer small, reviewable diffs.
-4. When work is ready, publish changes to **`{owner}/{repo}`**: create a branch, push, and open a **pull request**.
-   The PR **base** (merge target) must be **`{branch}`**—not `main` unless `{branch}` is literally `main`.
+4. When work is ready, publish to **`{owner}/{repo}`** using **GitHub MCP** (e.g. create a branch, push files,
+   open a pull request). The PR **base** (merge target) must be **`{branch}`**—not `main` unless `{branch}` is
+   literally `main`.
 
 If a **Kubernetes MCP** tool group is present, ignore it unless the issue explicitly requires cluster work.
 
@@ -145,9 +140,13 @@ def _issue_workspace_key(issue: GitHubIssue) -> str:
     return str(issue.number)
 
 
+def _extract_pr_url(text: str) -> str | None:
+    m = re.search(r"https://github\.com/[^/\s]+/[^/\s]+/pull/\d+", text, re.I)
+    return m.group(0) if m else None
+
+
 def _build_user_prompt(
     issue: GitHubIssue,
-    git_summary: str,
     repo_path: Path,
     branch_hint: str,
     base_branch: str,
@@ -169,21 +168,16 @@ def _build_user_prompt(
 ### Body
 {body}
 
-## Local repository
-Path on disk: `{repo_path}`
-Configured branch (checkout + **PR base**, same branch): **`{base_branch}`**
-Clone URL owner/repo: **`{owner}/{repo}`** — do not use any other GitHub owner or repository.
+## Local workspace
+Path on disk: `{repo_path}` (empty staging area; no git clone — use GitHub MCP to read remote files)
+Configured branch (**PR base**): **`{base_branch}`**
+Target repository: **`{owner}/{repo}`** — do not use any other GitHub owner or repository.
 
-Recent commits:
-```
-{git_summary}
-```
+Use **GitHub MCP** for all reads and publishes on `{owner}/{repo}`. Use workspace tools to stage file contents
+before pushing via MCP if helpful.
 
-Use **GitHub MCP** only for `{owner}/{repo}` when you need context beyond the clone. Use workspace tools for
-edits under the clone.
-
-When your changes are ready, open a pull request on **`{owner}/{repo}`** with suggested head branch name
-`{branch_hint}`. The PR **base** **must** be **`{base_branch}`**.
+When your changes are ready, publish on **`{owner}/{repo}`** with suggested head branch name `{branch_hint}`.
+The PR **base** **must** be **`{base_branch}`**.
 
 In the PR description, **reference issue #{issue.number}** (e.g. `Fixes #{issue.number}` or `Closes #{issue.number}`
 if appropriate, otherwise explain how the change addresses the issue and link #{issue.number}).
@@ -204,32 +198,13 @@ def process_github_issue(
     ws = Path(settings.workspace_root) / issue_key
     if ws.exists():
         shutil.rmtree(ws)
+    ws.mkdir(parents=True, exist_ok=True)
+    logger.info("Prepared empty workspace at %s (GitHub access via Llama Stack MCP only)", ws)
 
-    try:
-        clone_repository(src, ws, settings.github_token, settings.git_clone_depth)
-    except Exception as e:
-        logger.exception(
-            "Clone failed for %s/%s: %s. For private repos set GITHUB_TOKEN; otherwise ensure the repo is public.",
-            src.owner,
-            src.repo,
-            e,
-        )
-        state.mark_issue_processed(
-            issue_key,
-            {
-                "reason": "clone_failed",
-                "issue": issue.number,
-                "title": issue.title,
-            },
-        )
-        return
-
-    summary = git_repo_summary(ws)
     safe_title = "".join(c if c.isalnum() or c in "-_" else "-" for c in issue.title)[:80].strip("-")
     branch_hint = f"{settings.pr_branch_prefix}/issue-{issue.number}-{safe_title}"[:250]
     user_prompt = _build_user_prompt(
         issue,
-        summary,
         ws,
         branch_hint,
         settings.git_branch,
@@ -275,7 +250,7 @@ def process_github_issue(
 
     logger.info("Model finished with summary (excerpt): %s", llm_summary[:2000])
 
-    pr_url: str | None = None
+    pr_url: str | None = _extract_pr_url(llm_summary)
     pr_via = "github_mcp"
     base_branch = (src.default_branch_hint or "").strip() or "main"
     pr_title = f"fix(#{issue.number}): {issue.title}"[:250]
@@ -286,68 +261,31 @@ def process_github_issue(
     )
 
     if settings.dry_run_no_pr:
-        logger.info("DEVELOPER_DRY_RUN_NO_PR set; skipping commit, push, and MCP pull request")
+        logger.info("DEVELOPER_DRY_RUN_NO_PR set; skipping MCP pull request fallback")
         pr_via = "dry_run"
-    elif settings.github_token:
+    elif not pr_url and settings.mcp_create_pull_request_tool.strip():
         try:
-            push_status = commit_branch_and_push(
-                ws,
-                branch_name=branch_hint,
-                token=settings.github_token,
+            pr_url = create_pull_request_via_mcp(
+                client,
+                settings,
+                model_id,
                 owner=src.owner,
                 repo=src.repo,
-                base_branch=src.default_branch_hint,
+                title=pr_title,
+                body=pr_body,
+                head=branch_hint,
+                base=base_branch,
             )
+            pr_via = "github_mcp_post_loop"
         except Exception:
-            logger.exception("Failed to commit or push for %s/%s", src.owner, src.repo)
-            state.mark_issue_processed(
-                issue_key,
-                {
-                    "reason": "push_failed",
-                    "issue": issue.number,
-                    "title": issue.title,
-                    "repository": f"{src.owner}/{src.repo}",
-                    "model_summary_excerpt": llm_summary[:8000],
-                },
+            logger.exception(
+                "MCP create pull request fallback failed for %s/%s (branch may not exist on remote)",
+                src.owner,
+                src.repo,
             )
-            return
-
-        if push_status == "no_changes":
-            pr_url = "(no local changes; skipping PR)"
-        elif settings.mcp_create_pull_request_tool.strip():
-            try:
-                pr_url = create_pull_request_via_mcp(
-                    client,
-                    settings,
-                    model_id,
-                    owner=src.owner,
-                    repo=src.repo,
-                    title=pr_title,
-                    body=pr_body,
-                    head=branch_hint,
-                    base=base_branch,
-                )
-            except Exception:
-                logger.exception("MCP create pull request failed for %s/%s", src.owner, src.repo)
-                state.mark_issue_processed(
-                    issue_key,
-                    {
-                        "reason": "pr_failed",
-                        "issue": issue.number,
-                        "title": issue.title,
-                        "repository": f"{src.owner}/{src.repo}",
-                        "model_summary_excerpt": llm_summary[:8000],
-                    },
-                )
-                return
-        else:
-            logger.info(
-                "DEVELOPER_MCP_CREATE_PULL_REQUEST_TOOL empty; branch pushed without opening a PR from the agent"
-            )
-            pr_url = None
-    else:
+    elif not pr_url:
         logger.info(
-            "GITHUB_TOKEN unset: skipping local commit/push; use GitHub MCP during the model run for remote updates"
+            "No pull request URL in model summary; publish may have failed or used a non-standard link"
         )
 
     logger.info("Pull request result: %s", pr_url or "(none; see MCP / model summary)")
@@ -375,8 +313,18 @@ def run_forever(settings: Settings, state: StateStore) -> None:
         api_key=settings.llama_stack_api_key,
         timeout=600.0,
     )
-    _register_mcp_endpoints(client, settings)
-    model_id = _resolve_model_id(client, settings.llama_stack_model_id)
+    model_id: str | None = None
+    while model_id is None:
+        try:
+            _register_mcp_endpoints(client, settings)
+            model_id = _resolve_model_id(client, settings.llama_stack_model_id)
+        except Exception:
+            logger.exception(
+                "Cannot reach Llama Stack at %s; retrying in %ss",
+                settings.llama_stack_base_url,
+                settings.poll_interval_seconds,
+            )
+            time.sleep(settings.poll_interval_seconds)
 
     while True:
         try:
@@ -468,6 +416,11 @@ def main() -> None:
         stream=sys.stderr,
     )
     settings = Settings()
+    if settings.github_token:
+        logger.warning(
+            "GITHUB_TOKEN is set but ignored: Developer has no direct GitHub network access; "
+            "use GitHub MCP via Llama Stack only"
+        )
     state = StateStore(settings.state_file_path)
     run_forever(settings, state)
 

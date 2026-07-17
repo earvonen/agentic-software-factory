@@ -16,7 +16,7 @@ from scribe_agent.connector_tools import (
     list_connectors,
     resolve_connector,
 )
-from scribe_agent.git_repo import GitSource, clone_repository, git_repo_summary, git_source_from_clone_url
+from scribe_agent.git_repo import GitSource, git_source_from_clone_url
 from scribe_agent.llama_tools import run_tool_assisted_fix
 from scribe_agent.mcp_github import create_issue_via_mcp, parse_json_loose
 from scribe_agent.state_store import StateStore
@@ -26,11 +26,12 @@ logger = logging.getLogger(__name__)
 SYSTEM_PROMPT = """You are **Scribe**, an agent that turns plain-text notes into well-scoped **GitHub issues**.
 
 You receive the full text of a `.txt` file and metadata about the **target GitHub repository** (owner/repo and
-branch). A **local git clone** of that repository on the configured branch is available under workspace tools.
+branch). The agent has **no direct network access to GitHub**; use **GitHub MCP** via the Llama Stack gateway
+to read repository context. A local **workspace** directory is available for staging notes if helpful.
 
 Your job:
-1. Read repository context when helpful: use `workspace_list_files`, `workspace_read_file` (e.g. README, docs),
-   and **GitHub MCP tools** for anything else you need from GitHub.
+1. Read repository context when helpful: use **GitHub MCP tools** (e.g. README, file search, directory listings).
+   Workspace tools apply only to files you create locally in the workspace.
 2. Decompose the source text into **one or more** discrete issues. Each issue should be actionable and
    self-contained where possible.
 3. Decide for **each** issue whether an **AI coding agent** (e.g. Developer agent) is expected to implement it.
@@ -127,17 +128,31 @@ def _resolve_model_id(client: LlamaStackClient, configured: str | None) -> str:
     return mid
 
 
-def _readme_excerpt(repo_path: Path, max_chars: int) -> str | None:
-    if max_chars <= 0:
-        return None
-    for name in ("README.md", "README.rst", "README.txt", "README"):
-        p = repo_path / name
-        if p.is_file():
-            t = p.read_text(encoding="utf-8", errors="replace")
-            if len(t) > max_chars:
-                return t[:max_chars] + "\n\n... (truncated)"
-            return t
-    return None
+def _build_user_prompt(
+    source_path: Path,
+    source_text: str,
+    repo_path: Path,
+    branch: str,
+    owner: str,
+    repo: str,
+) -> str:
+    return f"""## Source file
+Path: `{source_path}`
+
+## Target GitHub repository
+- **owner:** `{owner}`
+- **repo:** `{repo}`
+- **branch (context / default):** `{branch}`
+
+## Local workspace
+Path: `{repo_path}` (staging only; no git clone — use GitHub MCP to read remote repository files)
+
+## Plain text to decompose into issues
+
+```
+{source_text}
+```
+"""
 
 
 def _parse_issue_plan(model_text: str) -> list[dict[str, Any]]:
@@ -190,47 +205,6 @@ def _discover_txt_files(watch: Path, recursive: bool) -> list[Path]:
     )
 
 
-def _build_user_prompt(
-    source_path: Path,
-    source_text: str,
-    git_summary: str,
-    repo_path: Path,
-    branch: str,
-    owner: str,
-    repo: str,
-    readme_excerpt: str | None,
-) -> str:
-    readme_block = (
-        f"## README excerpt (if present)\n\n{readme_excerpt}\n"
-        if readme_excerpt
-        else "## README excerpt\n\n(not found or empty clone)\n"
-    )
-    return f"""## Source file
-Path: `{source_path}`
-
-## Target GitHub repository
-- **owner:** `{owner}`
-- **repo:** `{repo}`
-- **branch (clone / context):** `{branch}`
-
-## Local clone
-Path: `{repo_path}`
-
-Recent commits:
-```
-{git_summary}
-```
-
-{readme_block}
-
-## Plain text to decompose into issues
-
-```
-{source_text}
-```
-"""
-
-
 def process_text_file(
     settings: Settings,
     state: StateStore,
@@ -244,32 +218,16 @@ def process_text_file(
     ws = Path(settings.workspace_root) / f"scribe-{content_sha256[:24]}"
     if ws.exists():
         shutil.rmtree(ws)
-
-    clone_ok = True
-    try:
-        clone_repository(src, ws, settings.github_token, settings.git_clone_depth)
-    except Exception as e:
-        clone_ok = False
-        logger.warning(
-            "Clone failed for %s/%s (%s). Continuing with empty workspace; use GitHub MCP for repo context.",
-            src.owner,
-            src.repo,
-            e,
-        )
-        ws.mkdir(parents=True, exist_ok=True)
-
-    summary = git_repo_summary(ws) if clone_ok else "(no clone)"
-    readme = _readme_excerpt(ws, settings.readme_excerpt_chars) if clone_ok else None
+    ws.mkdir(parents=True, exist_ok=True)
+    logger.info("Prepared empty workspace at %s (GitHub access via Llama Stack MCP only)", ws)
 
     user_prompt = _build_user_prompt(
         txt_path.resolve(),
         content,
-        summary,
         ws,
         settings.git_branch,
         src.owner,
         src.repo,
-        readme,
     )
 
     logger.info("Invoking Llama Stack (model=%s) for %s", model_id, txt_path)
@@ -384,8 +342,18 @@ def run_forever(settings: Settings, state: StateStore) -> None:
         api_key=settings.llama_stack_api_key,
         timeout=600.0,
     )
-    _register_mcp_endpoints(client, settings)
-    model_id = _resolve_model_id(client, settings.llama_stack_model_id)
+    model_id: str | None = None
+    while model_id is None:
+        try:
+            _register_mcp_endpoints(client, settings)
+            model_id = _resolve_model_id(client, settings.llama_stack_model_id)
+        except Exception:
+            logger.exception(
+                "Cannot reach Llama Stack at %s; retrying in %ss",
+                settings.llama_stack_base_url,
+                settings.poll_interval_seconds,
+            )
+            time.sleep(settings.poll_interval_seconds)
 
     while True:
         try:
@@ -433,6 +401,11 @@ def main() -> None:
         stream=sys.stderr,
     )
     settings = Settings()
+    if settings.github_token:
+        logger.warning(
+            "GITHUB_TOKEN is set but ignored: Scribe has no direct GitHub network access; "
+            "use GitHub MCP via Llama Stack only"
+        )
     state = StateStore(settings.state_file_path)
     run_forever(settings, state)
 

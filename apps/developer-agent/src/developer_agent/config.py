@@ -26,7 +26,7 @@ class Settings(BaseSettings):
 
     git_clone_url: str = Field(
         ...,
-        description="HTTPS or SSH clone URL for the repository to work in",
+        description="HTTPS or SSH URL used to derive GitHub owner/repo (not fetched directly by the agent)",
         validation_alias="DEVELOPER_GIT_CLONE_URL",
     )
     git_branch: str = Field(
@@ -68,7 +68,7 @@ class Settings(BaseSettings):
     )
     mcp_create_pull_request_tool: str = Field(
         "create_pull_request",
-        description="MCP tool name to open a PR after local commit/push; empty string disables this step",
+        description="MCP tool name to open a PR via Responses API when the model summary has no PR URL",
         validation_alias="DEVELOPER_MCP_CREATE_PULL_REQUEST_TOOL",
     )
     mcp_create_pull_request_extra_json: str | None = Field(
@@ -86,10 +86,8 @@ class Settings(BaseSettings):
     github_token: str | None = Field(
         None,
         validation_alias="GITHUB_TOKEN",
-        description="Optional: HTTPS git clone/push to GitHub only (not the GitHub REST API). "
-        "Issue listing and PR creation use MCP via Llama Stack.",
+        description="Ignored: agents have no direct GitHub network access (use MCP via Llama Stack).",
     )
-    git_clone_depth: int = Field(50, validation_alias="DEVELOPER_GIT_CLONE_DEPTH")
     workspace_root: str = Field("/tmp/developer-workspaces", validation_alias="DEVELOPER_WORKSPACE_ROOT")
 
     max_llm_iterations: int = Field(40, validation_alias="DEVELOPER_MAX_LLM_ITERATIONS")
@@ -118,7 +116,6 @@ class Settings(BaseSettings):
 
     @field_validator(
         "poll_interval_seconds",
-        "git_clone_depth",
         "max_llm_iterations",
         "max_tool_output_chars",
         "max_chat_history_chars",

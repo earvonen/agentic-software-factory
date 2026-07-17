@@ -112,8 +112,7 @@ Before running the install script, ensure you have:
 1. A **Red Hat OpenShift** cluster with **OpenShift AI 3.4** installed and the Llama Stack Operator set to **Managed** in your `DataScienceCluster`.
 2. **`oc`** installed and logged in to the target cluster.
 3. **vLLM** (or another OpenAI-compatible endpoint) reachable from `agentic-demo`; set `VLLM_URL` in `apps/llama-stack-kube-github/openshift/configmap-mcp-endpoints.yaml` before deploy if the default Service URL does not match your environment.
-4. A **GitHub personal access token** with scopes required by your GitHub MCP toolsets. Store it in Secret `github-mcp-pat` (see `apps/llama-stack-kube-github/openshift/github-mcp-secret.yaml`)—use a raw token value, not a `Bearer` prefix.
-5. Optional **`GITHUB_TOKEN`** for private HTTPS git clone and push operations used by the Developer agent.
+4. A **GitHub personal access token** with scopes required by your GitHub MCP toolsets. Store it in Secret `github-mcp-pat` (see `apps/llama-stack-kube-github/openshift/github-mcp-secret.yaml`)—use a raw token value, not a `Bearer` prefix. Factory agents talk only to Llama Stack; GitHub access is via the gateway MCP connector.
 
 ### Installation
 
@@ -152,7 +151,7 @@ Before running the install script, ensure you have:
    ./deploy/deploy.sh
    ```
 
-   The deploy script applies the AI gateway (Llama Stack + MCP servers; MCP connectors come from `config.yaml`) with your `GITHUB_PAT` and `VLLM_URL`, provisions the shared requirements PVC, builds and deploys the **spec collector** (unless `BUILD_SPEC_COLLECTOR=0`), builds and deploys the **Scribe** agent (unless `BUILD_SCRIBE_AGENT=0`), builds the Developer agent image (unless `BUILD_DEVELOPER_AGENT=0`), and applies the Developer agent.
+   The deploy script applies the AI gateway (Llama Stack + MCP servers; MCP connectors come from `config.yaml`) with your `GITHUB_PAT` and `VLLM_URL`, provisions the shared requirements PVC, builds and deploys the **spec collector** (unless `BUILD_SPEC_COLLECTOR=0`), builds and deploys the **Scribe** agent (unless `BUILD_SCRIBE_AGENT=0`), builds the Developer agent image (unless `BUILD_DEVELOPER_AGENT=0`), and applies the Developer agent. Optional agent egress NetworkPolicies live in `deploy/agent-network-policies.yaml` (apply manually; see `docs/known-gaps.md`).
 
 ### Validating the deployment
 
@@ -213,6 +212,7 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 │   └── screensaver-demo/          # (planned) retro demo application
 ├── deploy/
 │   ├── deploy.sh                  # Deploy full stack (requires GITHUB_PAT, VLLM_URL)
+│   ├── agent-network-policies.yaml # Optional agent egress (apply manually)
 │   ├── requirements-pvc.yaml      # Shared PVC for spec-collector + Scribe
 │   └── env.example                # Copy to deploy/.env (gitignored)
 ├── docs/
@@ -237,7 +237,7 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 | **AI gateway** (`llama-stack-kube-github`) | Single contact point for agents | Hosts Llama Stack, routes inference to **vLLM**, and exposes **MCP** connectors for GitHub and Kubernetes/OpenShift—including Tekton status and application logs. Agents set `LLAMA_STACK_BASE_URL` only; they do not call GitHub, the Kubernetes API, or cluster observability endpoints directly. |
 | **Spec collector** | Requirement text → shared PVC | Browser UI; writes `spec-*.txt` to `factory-requirements` for Scribe. No gateway access. |
 | **Scribe** | PV text → GitHub issues | **Only agent with direct filesystem access:** reads the shared PV mount. Uses the gateway for LLM parsing and GitHub MCP issue creation. |
-| **Developer** | Labeled issues → pull requests | Uses the gateway exclusively for the coding loop and GitHub MCP |
+| **Developer** | Labeled issues → pull requests | Uses the gateway exclusively for the coding loop and GitHub MCP. |
 | **Review** | Open PRs → merge when spec matches | Uses the gateway exclusively for diff analysis and GitHub MCP approve/merge |
 | **Fixer** | Failed Tekton runs → fix PR | Uses the gateway for RCA, **Kubernetes MCP** (Tekton/pipeline status), and **GitHub MCP** (fix pull request) |
 | **Rummager** | Error logs → GitHub issues | Uses the gateway for RCA, **Kubernetes MCP** (application logs), and **GitHub MCP** (issue filing) |

@@ -5,13 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "developer-agent"
 version = "0.1.0"
-description = "Developer: GitHub labeled issues → Llama Stack + MCP + Git clone → pull request"
+description = "Developer: GitHub labeled issues → Llama Stack Responses API + MCP → pull request"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "llama-stack-client>=0.7.0",
     "httpx>=0.27.0",
-    "GitPython>=3.1.40",
     "pydantic-settings>=2.2.0",
 ]
 

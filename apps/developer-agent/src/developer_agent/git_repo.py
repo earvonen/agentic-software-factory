@@ -2,13 +2,8 @@ from __future__ import annotations
 
 import logging
 import re
-import subprocess
-import urllib.parse
 from dataclasses import dataclass
-from pathlib import Path
 from urllib.parse import urlparse
-
-from git import Repo
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +27,7 @@ class GitSource:
 
 
 def git_source_from_clone_url(clone_url: str, branch: str) -> GitSource | None:
-    """Build GitSource from configured clone URL and branch (checkout + PR base)."""
+    """Build GitSource from configured clone URL and branch (PR base / context ref)."""
     url = clone_url.strip()
     if not url:
         return None
@@ -52,7 +47,7 @@ def git_source_from_clone_url(clone_url: str, branch: str) -> GitSource | None:
 
 
 def _owner_repo_from_clone_url(clone_url: str) -> tuple[str, str] | None:
-    """Best-effort owner/repo for logging; supports https and git@ GitHub, else URL path tail."""
+    """Best-effort owner/repo from HTTPS/SSH GitHub URLs or URL path tail."""
     u = clone_url.strip()
     m = _GITHUB_HTTPS.search(u)
     if m:
@@ -71,121 +66,3 @@ def _owner_repo_from_clone_url(clone_url: str) -> tuple[str, str] | None:
     if len(parts) >= 2:
         return parts[-2], parts[-1].removesuffix(".git")
     return None
-
-
-def _authenticated_clone_url(clone_url: str, token: str | None) -> str:
-    if not token:
-        return clone_url
-    if not clone_url.startswith("https://github.com/"):
-        return clone_url
-    rest = clone_url.removeprefix("https://")
-    user = urllib.parse.quote("x-access-token", safe="")
-    tok = urllib.parse.quote(token, safe="")
-    return f"https://{user}:{tok}@{rest}"
-
-
-def clone_repository(
-    source: GitSource,
-    dest: Path,
-    token: str | None,
-    depth: int,
-) -> Path:
-    dest.mkdir(parents=True, exist_ok=True)
-    if dest.exists() and any(dest.iterdir()):
-        raise FileExistsError(f"Workspace not empty: {dest}")
-
-    url = _authenticated_clone_url(source.clone_url, token)
-    rev = (source.revision or "").strip()
-    if rev:
-        logger.info("Cloning %s into %s (branch/ref %r, shallow)", source.clone_url, dest, rev)
-        try:
-            Repo.clone_from(
-                url,
-                dest,
-                depth=depth,
-                branch=rev,
-                single_branch=True,
-            )
-        except Exception as e:
-            logger.warning(
-                "Shallow clone with --branch %r failed (%s); falling back to default clone + checkout",
-                rev,
-                e,
-            )
-            repo = Repo.clone_from(url, dest, depth=depth)
-            try:
-                repo.git.fetch("origin", rev, depth=depth)
-            except Exception as e2:
-                logger.warning("Fetch %s failed: %s", rev, e2)
-            try:
-                repo.git.checkout(rev)
-            except Exception:
-                try:
-                    repo.git.checkout("FETCH_HEAD")
-                except Exception as e3:
-                    logger.warning("Checkout %s failed: %s", rev, e3)
-    else:
-        logger.info("Cloning %s into %s (default branch)", source.clone_url, dest)
-        Repo.clone_from(url, dest, depth=depth)
-
-    return dest
-
-
-def git_repo_summary(repo_path: Path, max_lines: int = 200) -> str:
-    try:
-        out = subprocess.check_output(
-            ["git", "-C", str(repo_path), "log", "-n", "20", "--oneline"],
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=60,
-        )
-    except (subprocess.CalledProcessError, OSError) as e:
-        return f"(git log failed: {e})"
-    lines = out.splitlines()
-    if len(lines) > max_lines:
-        lines = lines[:max_lines] + ["..."]
-    return "\n".join(lines)
-
-
-def commit_branch_and_push(
-    repo_path: Path,
-    branch_name: str,
-    token: str,
-    owner: str,
-    repo: str,
-    base_branch: str | None,
-) -> str:
-    """
-    Create a feature branch from the configured base, commit all changes, push to origin.
-    Returns ``no_changes`` if the tree is clean, otherwise ``pushed``.
-    """
-    r = Repo(repo_path)
-    with r.config_writer() as cw:
-        cw.set_value("user", "name", "developer-agent")
-        cw.set_value("user", "email", "developer-agent@users.noreply.github.local")
-    configured_base = (base_branch or "").strip() or None
-
-    if not r.is_dirty(untracked_files=True):
-        return "no_changes"
-
-    if configured_base:
-        try:
-            r.git.checkout(configured_base)
-        except Exception:
-            try:
-                r.git.checkout(f"origin/{configured_base}")
-            except Exception as e:
-                logger.warning(
-                    "Could not checkout base %r before creating %r: %s",
-                    configured_base,
-                    branch_name,
-                    e,
-                )
-    r.git.checkout("-b", branch_name)
-    r.git.add(all=True)
-    r.git.commit("-m", "fix: implement task from GitHub issue (Developer agent)")
-
-    auth_url = _authenticated_clone_url(f"https://github.com/{owner}/{repo}.git", token)
-    r.git.remote("set-url", "origin", auth_url)
-    r.git.push("--set-upstream", "origin", branch_name)
-    return "pushed"
