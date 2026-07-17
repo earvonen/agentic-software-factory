@@ -24,7 +24,7 @@ Deploy an agentic software factory where AI agents turn notes into GitHub issues
 
 ## Overview
 
-Software teams lose time translating ideas into tickets, implementations, reviews, and production fixes. This quickstart demonstrates an **agentic software factory**: a set of specialized AI agents that collaborate around a simple demo application—an old-school screensaver—so you can watch the full development lifecycle run with minimal manual handoffs.
+Software teams lose time translating ideas into tickets, implementations, reviews, and production fixes. This quickstart demonstrates an **agentic software factory**: a set of specialized AI agents that collaborate around a GitHub-hosted application—so you can watch the full development lifecycle run with minimal manual handoffs. A small external sample (e.g. a bouncing-logo screensaver) is optional; the factory itself is workload-agnostic.
 
 After deploying, you can write requirements in the **spec collector** UI, let agents file and implement GitHub work, automatically review pull requests against the original spec, repair broken Tekton pipelines, and open issues when application logs show errors.
 
@@ -36,7 +36,7 @@ The **Scribe** agent is the only agent that reads cluster data from a local moun
 
 At the center sits the **AI gateway** (`apps/llama-stack-kube-github`): a **Llama Stack** deployment that abstracts **LLM inference** (via **vLLM**) and in-cluster **MCP servers** for **GitHub** and **Kubernetes/OpenShift**. Except for the Scribe agent's read of the shared PV, every agent talks only to this gateway—for model reasoning, GitHub API actions, application logs, and Tekton status—instead of holding separate credentials or direct cluster clients.
 
-Together with a retro **screensaver demo application** on **Red Hat® OpenShift® AI**, the quickstart shows how agentic AI can accelerate delivery while keeping humans in control of GitHub and cluster boundaries.
+Together with an optional **sample application** on **Red Hat® OpenShift® AI**, the quickstart shows how agentic AI can accelerate delivery while keeping humans in control of GitHub and cluster boundaries.
 
 ### See it in action
 
@@ -139,7 +139,7 @@ Before running the install script, ensure you have:
    | `BUILD_SPEC_COLLECTOR` | No | Build and push Spec collector image from `apps/spec-collector` (default `1`) |
    | `BUILD_SCRIBE_AGENT` | No | Build and push Scribe agent image from `apps/scribe-agent` (default `1`) |
    | `BUILD_REVIEW_AGENT` | No | Build and push Review agent image from `apps/review-agent` (default `1`) |
-   | `DEVELOPER_GIT_CLONE_URL` | No | Override target repo in Developer agent ConfigMap |
+   | `DEVELOPER_GIT_CLONE_URL` | No | Target **application** GitHub repo (any app; factory is workload-agnostic) |
    | `DEVELOPER_GIT_BRANCH` | No | Override target branch |
    | `DEVELOPER_ISSUE_LABEL` | No | Override issue label filter |
    | `SCRIBE_GIT_CLONE_URL` | No | Override Scribe target repo (defaults to `DEVELOPER_GIT_CLONE_URL`) |
@@ -154,7 +154,7 @@ Before running the install script, ensure you have:
    ./deploy/deploy.sh
    ```
 
-   The deploy script applies the AI gateway (Llama Stack + MCP servers; MCP connectors come from `config.yaml`) with your `GITHUB_PAT` and `VLLM_URL`, provisions the shared requirements PVC, builds and deploys the **spec collector** (unless `BUILD_SPEC_COLLECTOR=0`), builds and deploys the **Scribe** agent (unless `BUILD_SCRIBE_AGENT=0`), builds and deploys the **Developer** agent (unless `BUILD_DEVELOPER_AGENT=0`), and builds and deploys the **Review** agent (unless `BUILD_REVIEW_AGENT=0`). Optional agent egress NetworkPolicies live in `deploy/agent-network-policies.yaml` (apply manually; see `docs/known-gaps.md`).
+   The deploy script applies the AI gateway (Llama Stack + MCP servers; MCP connectors come from `config.yaml`) with your `GITHUB_PAT` and `VLLM_URL`, provisions the shared requirements PVC, builds and deploys the **spec collector** (unless `BUILD_SPEC_COLLECTOR=0`), builds and deploys the **Scribe** agent (unless `BUILD_SCRIBE_AGENT=0`), builds and deploys the **Developer** agent (unless `BUILD_DEVELOPER_AGENT=0`), and builds and deploys the **Review** agent (unless `BUILD_REVIEW_AGENT=0`). Optional agent egress NetworkPolicies live in `deploy/agent-network-policies.yaml` (apply manually; see `docs/known-gaps.md`). Point agents at any GitHub app via `DEVELOPER_GIT_CLONE_URL` (see [Sample / BYO workload](docs/sample-workload.md)).
 
 ### Validating the deployment
 
@@ -173,11 +173,24 @@ Before running the install script, ensure you have:
 
    Type text in the UI and click **Save specification**. Confirm the **Scribe** agent creates GitHub issues from that file (check `oc logs -l app=scribe-agent -n agentic-demo`).
 
-3. Label an issue for the Developer agent and confirm a pull request appears on the configured repository.
+3. Point agents at a GitHub application repo and (optionally) deploy that app separately — see [Sample / BYO workload](docs/sample-workload.md). For the sample screensaver:
 
-4. Confirm the **Review** agent merges (or dry-runs) the PR when it matches the linked issue (`oc logs -l app=review-agent -n agentic-demo`).
+   ```bash
+   # In deploy/.env — same URL for Scribe/Developer/Review
+   # DEVELOPER_GIT_CLONE_URL=https://github.com/earvonen/redhat-screensaver.git
+   # DEVELOPER_GIT_BRANCH=test
 
-5. Run bundled Llama Stack + MCP smoke tests:
+   # Deploy UI from the external repo checkout (not this monorepo):
+   #   cd /path/to/redhat-screensaver && oc apply -f openshift/ -n agentic-demo
+   #   … then binary or Tekton build from that tree …
+   oc get route redhat-screensaver -n agentic-demo -o jsonpath='{.spec.host}{"\n"}'
+   ```
+
+4. Label an issue for the Developer agent and confirm a pull request appears on the configured repository.
+
+5. Confirm the **Review** agent merges (or dry-runs) the PR when it matches the linked issue (`oc logs -l app=review-agent -n agentic-demo`).
+
+6. Run bundled Llama Stack + MCP smoke tests:
 
    ```bash
    cd apps/llama-stack-kube-github
@@ -186,7 +199,7 @@ Before running the install script, ensure you have:
    ./call-llama-with-kubernetes.sh
    ```
 
-6. Confirm the **Rummager** agent files GitHub issues when error lines appear in demo application logs (queried via **Kubernetes MCP** through the gateway, once that agent is deployed).
+7. Confirm the **Rummager** agent files GitHub issues when error lines appear in demo application logs (queried via **Kubernetes MCP** through the gateway, once that agent is deployed).
 
 **AI transparency in the UI:** The browser and screensaver surfaces that display AI-generated summaries or recommendations must label that content as AI-generated and show a persistent reminder to verify accuracy before acting on it. Implement visible badges or inline notices near every AI-produced element—not a one-time dismissible dialog.
 
@@ -213,8 +226,7 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 │   ├── spec-collector/            # Requirement capture UI → shared PVC
 │   ├── scribe-agent/              # PV text → GitHub issues
 │   ├── fixer-agent/               # (planned) Tekton failure → fix PR
-│   ├── rummager-agent/            # (planned) log errors → GitHub issues
-│   └── screensaver-demo/          # (planned) retro demo application
+│   └── rummager-agent/            # (planned) log errors → GitHub issues
 ├── deploy/
 │   ├── deploy.sh                  # Deploy full stack (requires GITHUB_PAT, VLLM_URL)
 │   ├── agent-network-policies.yaml # Optional agent egress (apply manually)
@@ -222,7 +234,8 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 │   └── env.example                # Copy to deploy/.env (gitignored)
 ├── docs/
 │   ├── images/                    # Architecture diagrams and screenshots
-│   └── known-gaps.md              # Architecture debt and publication blockers
+│   ├── known-gaps.md              # Architecture debt and publication blockers
+│   └── sample-workload.md         # BYO / external sample GitHub app
 ├── LICENSE
 └── README.md
 ```
@@ -234,6 +247,7 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 - [AI quickstart catalog](https://docs.redhat.com/en/learn/ai-quickstarts)
 - [Llama Stack documentation](https://llamastack.github.io/docs/)
 - [GitHub MCP Server](https://github.com/github/github-mcp-server)
+- [Sample workload (BYO / redhat-screensaver)](docs/sample-workload.md)
 
 ## Technical details
 
@@ -246,7 +260,7 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 | **Review** | Open PRs → merge when spec matches | Uses the gateway for PR/issue context and merge; no git clone. |
 | **Fixer** | Failed Tekton runs → fix PR | Uses the gateway for RCA, **Kubernetes MCP** (Tekton/pipeline status), and **GitHub MCP** (fix pull request) |
 | **Rummager** | Error logs → GitHub issues | Uses the gateway for RCA, **Kubernetes MCP** (application logs), and **GitHub MCP** (issue filing) |
-| **Screensaver demo** | Visual demo workload | Target application the Developer agent modifies; its logs and Tekton pipelines are queried by other agents through the gateway |
+| **Sample / BYO app** | External GitHub workload | **Not in this repo.** Configure `*_GIT_CLONE_URL`; deploy the running UI from that app’s own manifests. See [docs/sample-workload.md](docs/sample-workload.md). |
 
 Except for the Scribe agent's read of the shared PV, no agent accesses cluster resources locally. The gateway consolidates **LLM** access and **MCP connectors** (`github`, `openshift` in stack config; agents may reference them via ids like `mcp-github`) so each agent shares the same inference endpoint. Deploy and configure the gateway first; agents depend on it at runtime.
 

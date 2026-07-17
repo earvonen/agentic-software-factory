@@ -60,14 +60,15 @@ oc apply -f deploy/agent-network-policies.yaml -n agentic-demo
 
 ## Quickstart publication (ongoing)
 
-See root `README.md` and [rh-ai-quickstart CONTRIBUTING](https://github.com/rh-ai-quickstart/ai-quickstart-contrib/blob/main/CONTRIBUTING.md). Outstanding blockers include missing agents (Fixer, Rummager), screensaver demo packaging, and “See it in action” demo assets.
+See root `README.md` and [rh-ai-quickstart CONTRIBUTING](https://github.com/rh-ai-quickstart/ai-quickstart-contrib/blob/main/CONTRIBUTING.md). Outstanding blockers include missing agents (Fixer, Rummager) and “See it in action” demo assets.
 
 | Item | Status |
 |------|--------|
 | **Spec collector** (`apps/spec-collector/`) | Implemented; deploy via `deploy/deploy.sh` + `factory-requirements` PVC |
+| **Sample workload** | **External** (not packaged here). Agents use `*_GIT_CLONE_URL`; see [sample-workload.md](sample-workload.md). Optional demo: [redhat-screensaver](https://github.com/earvonen/redhat-screensaver) |
 | **Scribe agent** (`apps/scribe-agent/`) | Implemented; reads shared PVC, creates GitHub issues via gateway (evidence verify on `SCRIBE_GIT_BRANCH`) |
 | **Developer agent** (`apps/developer-agent/`) | Implemented; issues → PRs via gateway only (no direct GitHub egress) |
 | **Review agent** (`apps/review-agent/`) | Implemented; open PRs → merge when linked issue is satisfied |
 | **Agent NetworkPolicies** | Optional (`deploy/agent-network-policies.yaml`); not applied by `deploy.sh` |
 | **Spec → Scribe → Developer → Review** | Validated (2026-07-17): e.g. issue [#135](https://github.com/earvonen/redhat-screensaver/issues/135) through merge; earlier under optional NetworkPolicies: #129 → [PR #130](https://github.com/earvonen/redhat-screensaver/pull/130) |
-| **Unified deploy** | Gateway + spec collector + Scribe + Developer + Review |
+| **Unified deploy** | Gateway + spec collector + Scribe + Developer + Review (no in-repo demo app) |
