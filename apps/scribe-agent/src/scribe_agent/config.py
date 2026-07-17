@@ -73,6 +73,11 @@ class Settings(BaseSettings):
         description="GitHub MCP issue_write: required `method` (e.g. create). If unset and tool is issue_write, defaults to create",
         validation_alias="SCRIBE_MCP_CREATE_ISSUE_METHOD",
     )
+    mcp_get_file_contents_tool: str = Field(
+        "get_file_contents",
+        description="MCP tool used to verify evidence snippets against the configured branch",
+        validation_alias="SCRIBE_MCP_GET_FILE_CONTENTS_TOOL",
+    )
     mcp_invoke_tool_group_id: str | None = Field(
         None,
         description="Tool group id for direct MCP invoke_tool (issue_write / create); auto-detected if unset",

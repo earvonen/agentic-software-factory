@@ -19,3 +19,8 @@ configMapGenerator:
       - config.yaml=config/config.yaml
     options:
       disableNameSuffixHash: true
+  - name: github-mcp-flatten-proxy
+    files:
+      - flatten_proxy.py=github-mcp-flatten-proxy.py
+    options:
+      disableNameSuffixHash: true

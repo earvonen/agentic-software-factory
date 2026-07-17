@@ -239,12 +239,11 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 
 | Component | Role | Notes |
 |-----------|------|-------|
-| **AI gateway** (`llama-stack-kube-github`) | Single contact point for agents | Hosts Llama Stack, routes inference to **vLLM**, and exposes **MCP** connectors for GitHub and Kubernetes/OpenShift—including Tekton status and application logs. Agents set `LLAMA_STACK_BASE_URL` only; they do not call GitHub, the Kubernetes API, or cluster observability endpoints directly. |
+| **AI gateway** (`llama-stack-kube-github`) | Single contact point for agents | Hosts Llama Stack, routes inference to **vLLM**, and exposes **MCP** connectors for GitHub and Kubernetes/OpenShift—including Tekton status and application logs. The in-cluster **GitHub MCP** pod runs `github-mcp-server` + PAT-injecting nginx + a small **resource→text flatten** sidecar so Llama Stack forwards real `get_file_contents` bodies (MCP `resource` blocks are otherwise dropped). Agents set `LLAMA_STACK_BASE_URL` only; they do not call GitHub, the Kubernetes API, or cluster observability endpoints directly. |
 | **Spec collector** | Requirement text → shared PVC | Browser UI; writes `spec-*.txt` to `factory-requirements` for Scribe. No gateway access. |
 | **Scribe** | PV text → GitHub issues | **Only agent with direct filesystem access:** reads the shared PV mount. Uses the gateway for LLM parsing and GitHub MCP issue creation. |
 | **Developer** | Labeled issues → pull requests | Uses the gateway exclusively for the coding loop and GitHub MCP. |
 | **Review** | Open PRs → merge when spec matches | Uses the gateway for PR/issue context and merge; no git clone. |
-| **Review** | Open PRs → merge when spec matches | Uses the gateway exclusively for diff analysis and GitHub MCP approve/merge |
 | **Fixer** | Failed Tekton runs → fix PR | Uses the gateway for RCA, **Kubernetes MCP** (Tekton/pipeline status), and **GitHub MCP** (fix pull request) |
 | **Rummager** | Error logs → GitHub issues | Uses the gateway for RCA, **Kubernetes MCP** (application logs), and **GitHub MCP** (issue filing) |
 | **Screensaver demo** | Visual demo workload | Target application the Developer agent modifies; its logs and Tekton pipelines are queried by other agents through the gateway |

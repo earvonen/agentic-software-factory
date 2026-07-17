@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
@@ -168,6 +169,75 @@ def _extract_issue_url_from_parsed(parsed: Any) -> str | None:
                 if u:
                     return u
     return None
+
+
+def _file_text_from_mcp_payload(text: str) -> str:
+    """Best-effort decode of GitHub MCP get_file_contents output to UTF-8 source text."""
+    stripped = text.strip()
+    # Gateway without resource-flatten only forwards the download status line.
+    if stripped.lower().startswith("successfully downloaded") and "\n" not in stripped:
+        raise RuntimeError(
+            "get_file_contents returned download status without file body "
+            "(MCP EmbeddedResource not forwarded). Ensure github-mcp flatten proxy is deployed."
+        )
+    parsed = parse_json_loose(text)
+    if isinstance(parsed, dict):
+        content = parsed.get("content")
+        encoding = str(parsed.get("encoding") or "").lower()
+        if isinstance(content, str) and content.strip():
+            if encoding == "base64":
+                try:
+                    raw = base64.b64decode(content.replace("\n", ""))
+                    return raw.decode("utf-8", errors="replace")
+                except Exception:
+                    logger.warning("Failed to base64-decode get_file_contents payload; using raw content")
+            return content
+        for key in ("text", "data", "file"):
+            val = parsed.get(key)
+            if isinstance(val, str) and val.strip():
+                return val
+            if isinstance(val, dict):
+                nested = val.get("content") or val.get("text")
+                if isinstance(nested, str) and nested.strip():
+                    return nested
+    return text
+
+
+def get_file_contents_via_mcp(
+    client: LlamaStackClient,
+    settings: Settings,
+    model_id: str,
+    owner: str,
+    repo: str,
+    path: str,
+    ref: str,
+) -> str:
+    """Fetch a file from owner/repo at ref via Responses API + get_file_contents."""
+    tool = settings.mcp_get_file_contents_tool.strip() or "get_file_contents"
+    kwargs: dict[str, Any] = {
+        "owner": owner,
+        "repo": repo,
+        "path": path,
+        "ref": ref,
+    }
+    connector = _github_connector(client, settings)
+    if not connector:
+        raise RuntimeError(
+            f"No GitHub connector for MCP tool {tool!r}; check SCRIBE_TOOL_GROUP_IDS "
+            f"({settings.tool_group_ids!r}) and gateway connectors."
+        )
+    prompt = (
+        f"Read the file at path {path!r} from repository {owner}/{repo} on ref {ref!r}. "
+        f"Call the {tool} tool with these arguments: {json.dumps(kwargs)}. "
+        "Return the file contents."
+    )
+    response = _invoke_mcp_tool_via_responses(client, connector, model_id, tool, prompt)
+    text = _first_mcp_output_text(_collect_mcp_call_outputs(response, tool))
+    if _response_looks_like_tool_failure(text):
+        raise RuntimeError(text.strip())
+    if not text.strip():
+        raise RuntimeError(f"{tool!r} returned empty output for {owner}/{repo}:{path}@{ref}")
+    return _file_text_from_mcp_payload(text)
 
 
 def create_issue_via_mcp(

@@ -14,7 +14,9 @@ data:
     server {
       listen 8080;
       location / {
-        proxy_pass http://127.0.0.1:8082;
+        # 8083 = resource-flatten sidecar → 8082 github-mcp-server. Flattens EmbeddedResource
+        # tool results (e.g. get_file_contents) to type=text so Llama Stack forwards file bodies.
+        proxy_pass http://127.0.0.1:8083;
         proxy_http_version 1.1;
         # modelcontextprotocol/go-sdk StreamableHTTPHandler treats connections to 127.0.0.1 as
         # loopback-bound and rejects non-loopback Host (DNS rebinding mitigation). Forwarding
@@ -71,6 +73,26 @@ spec:
           ports:
             - containerPort: 8082
               protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: 8082
+            initialDelaySeconds: 2
+            periodSeconds: 5
+        - name: mcp-flatten
+          image: python:3.12-alpine
+          command: ["python", "/app/flatten_proxy.py"]
+          ports:
+            - containerPort: 8083
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: 8083
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          volumeMounts:
+            - name: flatten-proxy
+              mountPath: /app
+              readOnly: true
         - name: nginx
           image: nginxinc/nginx-unprivileged:1.27-alpine
           ports:
@@ -100,6 +122,10 @@ spec:
         - name: nginx-templates
           configMap:
             name: github-mcp-nginx-template
+        - name: flatten-proxy
+          configMap:
+            name: github-mcp-flatten-proxy
+            defaultMode: 0444
         - name: nginx-conf-d
           emptyDir: {}
         - name: nginx-cache
