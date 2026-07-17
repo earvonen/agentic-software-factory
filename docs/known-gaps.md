@@ -38,6 +38,28 @@ Review (`apps/review-agent/`) polls open PRs, compares them to linked issues, an
 | ~~**Git clone of PR head**~~ | ~~standalone review-agent `clone_repository`~~ | **Fixed:** empty workspace; diffs via GitHub MCP |
 | ~~**Chat Completions + client-side invoke_tool**~~ | ~~standalone review-agent~~ | **Fixed:** Responses API (poll, read, review loop, merge) |
 
+## Fixer agent — gateway compliance
+
+Fixer (`apps/fixer-agent/`) polls failed Tekton `PipelineRun`s and opens fix PRs entirely through the
+Llama Stack Responses API. No git clone, no `kubernetes` Python client, no GitPython; empty workspace
+staging only. Kubernetes MCP returns **kubectl tables** for `resources_list` and **YAML** for
+`resources_get` — Fixer parses those formats (and hydrates list hits via `resources_get`) before
+filtering.
+
+| Gap | Location | Fix direction |
+|-----|----------|---------------|
+| ~~**`kubernetes` client lists PipelineRuns/TaskRuns/pods directly**~~ | ~~standalone fixer-agent `k8s_tekton.load_kube_config` / `CustomObjectsApi`~~ | **Fixed:** `mcp_kubernetes.py` — `resources_list` / `resources_get` / `pods_log` via the openshift MCP connector (Responses API) |
+| ~~**GitPython clones and pushes directly**~~ | ~~standalone fixer-agent `git_repo.clone_repository` / `create_branch_commit_push_pr`~~ | **Fixed:** empty workspace; research + branch/push/PR via GitHub MCP in the Responses loop |
+| ~~**GitHub REST PR fallback with raw `GITHUB_TOKEN`**~~ | ~~standalone fixer-agent `git_repo.create_branch_commit_push_pr`~~ | **Fixed:** `mcp_github.create_pull_request_via_mcp` (Responses API); `GITHUB_TOKEN` ignored (warns if set) |
+| ~~**Chat Completions + client-side `tool_runtime.invoke_tool`**~~ | ~~standalone fixer-agent `llama_tools.run_tool_assisted_fix`~~ | **Fixed:** Responses API loop with both GitHub MCP and openshift MCP connectors attached |
+| ~~**PyYAML for PipelineRun/TaskRun serialization**~~ | ~~standalone fixer-agent `k8s_tekton` (`yaml.safe_dump`)~~ | **Fixed:** prompt embedding uses `json.dumps`; **PyYAML** is used only to parse MCP `resources_get` YAML |
+| ~~**MCP `resources_list` assumed JSON objects**~~ | `mcp_kubernetes.list_failed_pipelineruns` | **Fixed:** `k8s_text.py` parses kubectl tables; hydrate full objects with `resources_get` |
+| ~~**`pods_log` crashed on multi-container Tekton Task pods**~~ | `mcp_kubernetes._pod_logs` / `build_incident_context_via_mcp` | **Fixed:** pass TaskRun `status.steps[].container` (prefer non-zero exit); soft-fail log errors |
+
+**Assumption:** default `FIXER_PIPELINE_NAME` in `deploy/openshift.yaml` is `redhat-screensaver-build`
+(the sample screensaver's Tekton `Pipeline`); override via `FIXER_PIPELINE_NAME` / `deploy/.env` for
+other workloads.
+
 ## Agent network isolation
 
 Agents have **no direct GitHub client code** (no git clone/push; GitHub only via Llama Stack). Optional egress hardening lives in `deploy/agent-network-policies.yaml` (DNS 53+5353 + TCP **8321** in-namespace). **Not applied by `deploy/deploy.sh`** — apply manually when desired:
@@ -51,6 +73,7 @@ oc apply -f deploy/agent-network-policies.yaml -n agentic-demo
 | ~~**Agent pods could reach github.com**~~ | git clone / git push | **Fixed:** removed from agent code; GitHub only via gateway |
 | ~~**Egress NetworkPolicy broke DNS**~~ | OpenShift CoreDNS uses pod port **5353** | **Fixed:** optional manifest allows DNS 53+5353 to `openshift-dns` |
 | ~~**End-to-end validation under policy**~~ | Cluster | **Fixed (2026-07-16):** spec → Scribe issue #129 → Developer [PR #130](https://github.com/earvonen/redhat-screensaver/pull/130) with policies applied |
+| ~~**Fixer agent pod not covered**~~ | ~~`deploy/agent-network-policies.yaml`~~ | **Fixed:** added `fixer-agent-egress` (same DNS + Llama Stack :8321 pattern) |
 
 ## AI gateway — GitHub MCP content forwarding
 
@@ -60,7 +83,7 @@ oc apply -f deploy/agent-network-policies.yaml -n agentic-demo
 
 ## Quickstart publication (ongoing)
 
-See root `README.md` and [rh-ai-quickstart CONTRIBUTING](https://github.com/rh-ai-quickstart/ai-quickstart-contrib/blob/main/CONTRIBUTING.md). Outstanding blockers include missing agents (Fixer, Rummager) and “See it in action” demo assets.
+See root `README.md` and [rh-ai-quickstart CONTRIBUTING](https://github.com/rh-ai-quickstart/ai-quickstart-contrib/blob/main/CONTRIBUTING.md). Outstanding blockers include the missing Rummager agent and “See it in action” demo assets.
 
 | Item | Status |
 |------|--------|
@@ -69,6 +92,8 @@ See root `README.md` and [rh-ai-quickstart CONTRIBUTING](https://github.com/rh-a
 | **Scribe agent** (`apps/scribe-agent/`) | Implemented; reads shared PVC, creates GitHub issues via gateway (evidence verify on `SCRIBE_GIT_BRANCH`) |
 | **Developer agent** (`apps/developer-agent/`) | Implemented; issues → PRs via gateway only (no direct GitHub egress) |
 | **Review agent** (`apps/review-agent/`) | Implemented; open PRs → merge when linked issue is satisfied |
-| **Agent NetworkPolicies** | Optional (`deploy/agent-network-policies.yaml`); not applied by `deploy.sh` |
+| **Fixer agent** (`apps/fixer-agent/`) | Implemented; failed Tekton `PipelineRun`s → fix PR via GitHub MCP + openshift (Kubernetes) MCP only |
+| **Rummager agent** | **Planned** — not yet in `apps/` |
+| **Agent NetworkPolicies** | Optional (`deploy/agent-network-policies.yaml`, includes `fixer-agent-egress`); not applied by `deploy.sh` |
 | **Spec → Scribe → Developer → Review** | Validated (2026-07-17): e.g. issue [#135](https://github.com/earvonen/redhat-screensaver/issues/135) through merge; earlier under optional NetworkPolicies: #129 → [PR #130](https://github.com/earvonen/redhat-screensaver/pull/130) |
-| **Unified deploy** | Gateway + spec collector + Scribe + Developer + Review (no in-repo demo app) |
+| **Unified deploy** | Gateway + spec collector + Scribe + Developer + Review + Fixer (no in-repo demo app) |

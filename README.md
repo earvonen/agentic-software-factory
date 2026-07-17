@@ -139,6 +139,7 @@ Before running the install script, ensure you have:
    | `BUILD_SPEC_COLLECTOR` | No | Build and push Spec collector image from `apps/spec-collector` (default `1`) |
    | `BUILD_SCRIBE_AGENT` | No | Build and push Scribe agent image from `apps/scribe-agent` (default `1`) |
    | `BUILD_REVIEW_AGENT` | No | Build and push Review agent image from `apps/review-agent` (default `1`) |
+   | `BUILD_FIXER_AGENT` | No | Build and push Fixer agent image from `apps/fixer-agent` (default `1`) |
    | `DEVELOPER_GIT_CLONE_URL` | No | Target **application** GitHub repo (any app; factory is workload-agnostic) |
    | `DEVELOPER_GIT_BRANCH` | No | Override target branch |
    | `DEVELOPER_ISSUE_LABEL` | No | Override issue label filter |
@@ -146,6 +147,10 @@ Before running the install script, ensure you have:
    | `SCRIBE_GIT_BRANCH` | No | Override Scribe target branch (defaults to `DEVELOPER_GIT_BRANCH`) |
    | `REVIEW_GIT_CLONE_URL` | No | Override Review target repo (defaults to `DEVELOPER_GIT_CLONE_URL`) |
    | `REVIEW_GIT_BRANCH` | No | Override Review PR base branch (defaults to `DEVELOPER_GIT_BRANCH`) |
+   | `FIXER_WATCH_NAMESPACE` | No | Namespace Fixer watches for failed Tekton `PipelineRun`s (default `agentic-demo`) |
+   | `FIXER_PIPELINE_NAME` | No | Tekton `Pipeline` name Fixer reacts to (default `redhat-screensaver-build`) |
+   | `FIXER_POLL_INTERVAL_SECONDS` | No | Sleep between Fixer polls (default `120`) |
+   | `FIXER_MAX_COMPLETION_AGE_SECONDS` | No | Only consider failures whose `completionTime` is within this window (default `120`, same as poll) |
 
 3. Deploy the stack:
 
@@ -154,7 +159,7 @@ Before running the install script, ensure you have:
    ./deploy/deploy.sh
    ```
 
-   The deploy script applies the AI gateway (Llama Stack + MCP servers; MCP connectors come from `config.yaml`) with your `GITHUB_PAT` and `VLLM_URL`, provisions the shared requirements PVC, builds and deploys the **spec collector** (unless `BUILD_SPEC_COLLECTOR=0`), builds and deploys the **Scribe** agent (unless `BUILD_SCRIBE_AGENT=0`), builds and deploys the **Developer** agent (unless `BUILD_DEVELOPER_AGENT=0`), and builds and deploys the **Review** agent (unless `BUILD_REVIEW_AGENT=0`). Optional agent egress NetworkPolicies live in `deploy/agent-network-policies.yaml` (apply manually; see `docs/known-gaps.md`). Point agents at any GitHub app via `DEVELOPER_GIT_CLONE_URL` (see [Sample / BYO workload](docs/sample-workload.md)).
+   The deploy script applies the AI gateway (Llama Stack + MCP servers; MCP connectors come from `config.yaml`) with your `GITHUB_PAT` and `VLLM_URL`, provisions the shared requirements PVC, builds and deploys the **spec collector** (unless `BUILD_SPEC_COLLECTOR=0`), builds and deploys the **Scribe** agent (unless `BUILD_SCRIBE_AGENT=0`), builds and deploys the **Developer** agent (unless `BUILD_DEVELOPER_AGENT=0`), builds and deploys the **Review** agent (unless `BUILD_REVIEW_AGENT=0`), and builds and deploys the **Fixer** agent (unless `BUILD_FIXER_AGENT=0`). Optional agent egress NetworkPolicies live in `deploy/agent-network-policies.yaml` (apply manually; see `docs/known-gaps.md`). Point agents at any GitHub app via `DEVELOPER_GIT_CLONE_URL` (see [Sample / BYO workload](docs/sample-workload.md)); Fixer instead watches Tekton `PipelineRun`s directly via `FIXER_WATCH_NAMESPACE` / `FIXER_PIPELINE_NAME`.
 
 ### Validating the deployment
 
@@ -190,7 +195,9 @@ Before running the install script, ensure you have:
 
 5. Confirm the **Review** agent merges (or dry-runs) the PR when it matches the linked issue (`oc logs -l app=review-agent -n agentic-demo`).
 
-6. Run bundled Llama Stack + MCP smoke tests:
+6. Break the configured Tekton `Pipeline` (e.g. push a failing commit) and confirm the **Fixer** agent picks up the failed `PipelineRun` and opens (or dry-runs, if `FIXER_DRY_RUN_NO_PR=true`) a fix pull request (`oc logs -l app=fixer-agent -n agentic-demo`).
+
+7. Run bundled Llama Stack + MCP smoke tests:
 
    ```bash
    cd apps/llama-stack-kube-github
@@ -199,7 +206,7 @@ Before running the install script, ensure you have:
    ./call-llama-with-kubernetes.sh
    ```
 
-7. Confirm the **Rummager** agent files GitHub issues when error lines appear in demo application logs (queried via **Kubernetes MCP** through the gateway, once that agent is deployed).
+8. Confirm the **Rummager** agent files GitHub issues when error lines appear in demo application logs (queried via **Kubernetes MCP** through the gateway, once that agent is deployed).
 
 **AI transparency in the UI:** The browser and screensaver surfaces that display AI-generated summaries or recommendations must label that content as AI-generated and show a persistent reminder to verify accuracy before acting on it. Implement visible badges or inline notices near every AI-produced element—not a one-time dismissible dialog.
 
@@ -225,7 +232,7 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 │   ├── review-agent/              # Review agent (PR → merge when spec matches)
 │   ├── spec-collector/            # Requirement capture UI → shared PVC
 │   ├── scribe-agent/              # PV text → GitHub issues
-│   ├── fixer-agent/               # (planned) Tekton failure → fix PR
+│   ├── fixer-agent/               # Tekton failure → fix PR
 │   └── rummager-agent/            # (planned) log errors → GitHub issues
 ├── deploy/
 │   ├── deploy.sh                  # Deploy full stack (requires GITHUB_PAT, VLLM_URL)

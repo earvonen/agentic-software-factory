@@ -1,0 +1,73 @@
+# Example OpenShift manifests. Adjust namespaces, image, and secrets for your cluster.
+#
+# GitHub auth for publishing PRs is configured on the GitHub MCP server wired to Llama Stack, not
+# on this pod. Tekton PipelineRun/TaskRun/pod visibility is configured on the Kubernetes MCP server
+# (openshift connector) wired to Llama Stack — this ServiceAccount needs no Tekton/pod RBAC.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fixer-agent
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fixer-agent-config
+data:
+  # Namespace and Tekton Pipeline to watch for failed PipelineRuns (via Kubernetes MCP)
+  FIXER_WATCH_NAMESPACE: "agentic-demo"
+  FIXER_PIPELINE_NAME: "redhat-screensaver-build"
+  # Optional: require Pipeline CR in this namespace (defaults to pipelineRef.namespace or PipelineRun ns)
+  # FIXER_PIPELINE_NAMESPACE: "shared-tekton"
+  FIXER_POLL_INTERVAL_SECONDS: "120"
+  # Keep aligned with poll interval so each cycle only sees failures since the previous sleep
+  FIXER_MAX_COMPLETION_AGE_SECONDS: "120"
+  FIXER_STATE_FILE: "/var/lib/fixer-agent/state.json"
+  FIXER_WORKSPACE_ROOT: "/var/lib/fixer-agent/workspaces"
+  LLAMA_STACK_BASE_URL: "http://llamastack-service:8321"
+  # GitHub auth/PAT and cluster read access live on the GitHub/Kubernetes MCP servers registered
+  # with Llama Stack, not in this pod.
+  FIXER_TOOL_GROUP_IDS: "mcp-github,mcp-openshift"
+  # FIXER_DRY_RUN_NO_PR: "true"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fixer-agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fixer-agent
+  template:
+    metadata:
+      labels:
+        app: fixer-agent
+    spec:
+      serviceAccountName: fixer-agent
+      containers:
+        - name: fixer-agent
+          image: image-registry.openshift-image-registry.svc:5000/agentic-demo/fixer-agent:latest
+          imagePullPolicy: Always
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          envFrom:
+            - configMapRef:
+                name: fixer-agent-config
+          env:
+            - name: HOME
+              value: /var/lib/fixer-agent
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/fixer-agent
+          resources:
+            requests:
+              cpu: "100m"
+              memory: 256Mi
+            limits:
+              memory: 2Gi
+      volumes:
+        - name: data
+          emptyDir: {}

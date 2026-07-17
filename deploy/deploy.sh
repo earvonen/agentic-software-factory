@@ -323,6 +323,58 @@ build_review_agent_image() {
   oc start-build review-agent --from-dir="${app_dir}" --follow -n "${namespace}"
 }
 
+apply_fixer_agent() {
+  local namespace="$1"
+  local manifest="${ROOT}/apps/fixer-agent/deploy/openshift.yaml"
+  local tmp
+  tmp="$(mktemp)"
+
+  python3 - "${manifest}" "${tmp}" \
+    "${FIXER_WATCH_NAMESPACE:-}" \
+    "${FIXER_PIPELINE_NAME:-}" <<'PY'
+import sys
+from pathlib import Path
+
+src, dest = Path(sys.argv[1]), Path(sys.argv[2])
+watch_ns, pipeline_name = sys.argv[3:5]
+text = src.read_text().splitlines()
+out = []
+for line in text:
+    if watch_ns and "FIXER_WATCH_NAMESPACE:" in line:
+        out.append(f'  FIXER_WATCH_NAMESPACE: "{watch_ns}"')
+    elif pipeline_name and "FIXER_PIPELINE_NAME:" in line:
+        out.append(f'  FIXER_PIPELINE_NAME: "{pipeline_name}"')
+    else:
+        out.append(line)
+dest.write_text("\n".join(out) + "\n")
+PY
+
+  echo "==> Applying Fixer agent manifests" >&2
+  oc apply -f "${tmp}" -n "${namespace}"
+  rm -f "${tmp}"
+}
+
+build_fixer_agent_image() {
+  local namespace="$1"
+  local app_dir="${ROOT}/apps/fixer-agent"
+
+  echo "==> Building Fixer agent image into namespace ${namespace}" >&2
+  oc apply -f "${app_dir}/deploy/imagestream.yaml" -n "${namespace}"
+
+  if ! oc get buildconfig fixer-agent -n "${namespace}" >/dev/null 2>&1; then
+    oc new-build --binary \
+      --name=fixer-agent \
+      --to=fixer-agent:latest \
+      -n "${namespace}" \
+      --strategy=docker
+  fi
+
+  oc patch buildconfig fixer-agent -n "${namespace}" --type=merge -p \
+    '{"spec":{"strategy":{"dockerStrategy":{"dockerfilePath":"Containerfile"}}}}'
+
+  oc start-build fixer-agent --from-dir="${app_dir}" --follow -n "${namespace}"
+}
+
 load_deploy_env
 require_oc
 
@@ -334,6 +386,7 @@ BUILD_DEVELOPER_AGENT="${BUILD_DEVELOPER_AGENT:-1}"
 BUILD_SPEC_COLLECTOR="${BUILD_SPEC_COLLECTOR:-1}"
 BUILD_SCRIBE_AGENT="${BUILD_SCRIBE_AGENT:-1}"
 BUILD_REVIEW_AGENT="${BUILD_REVIEW_AGENT:-1}"
+BUILD_FIXER_AGENT="${BUILD_FIXER_AGENT:-1}"
 
 require_env GITHUB_PAT
 require_env VLLM_URL
@@ -387,6 +440,14 @@ else
 fi
 
 apply_review_agent "${NAMESPACE}"
+
+if [[ "${BUILD_FIXER_AGENT}" == "1" ]]; then
+  build_fixer_agent_image "${NAMESPACE}"
+else
+  echo "==> Skipping Fixer agent image build (BUILD_FIXER_AGENT=${BUILD_FIXER_AGENT})" >&2
+fi
+
+apply_fixer_agent "${NAMESPACE}"
 
 echo "==> Deployment complete. Resources in ${NAMESPACE}:" >&2
 oc get deploy,pods,svc,route -n "${NAMESPACE}" 2>/dev/null || true
