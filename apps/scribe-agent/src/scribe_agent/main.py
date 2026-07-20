@@ -51,6 +51,9 @@ Your job:
   `{"path":"<repo-relative path>","snippet":"<verbatim excerpt>"}`.
 - Each `snippet` must be copied **verbatim** from a successful MCP file read on the configured branch (short is fine;
   include the exact lines that prove the current state, e.g. `const speed = 6;`).
+- Cite **text/source files only** (e.g. `.js`, `.ts`, `.py`, `.yaml`, `.md`). Do **not** put binary assets
+  (images, fonts, archives) in `evidence` — proving a file exists is not evidence; cite the **code that
+  references** that asset instead.
 - Issue bodies that prescribe edits must describe the **real** current code from that evidence — not a guessed
   alternative implementation.
 
@@ -267,6 +270,9 @@ def _verify_and_filter_planned_issues(
     """
     Keep human-only issues as-is. For agent-assigned issues, require evidence whose
     snippets appear in files on the configured branch (fetched via MCP).
+
+    If some evidence items fail and others succeed, keep the issue with only the
+    verified items (do not drop the whole issue for one bad citation).
     """
     file_cache: dict[str, str] = {}
     kept: list[dict[str, Any]] = []
@@ -283,7 +289,6 @@ def _verify_and_filter_planned_issues(
             continue
 
         verified: list[dict[str, str]] = []
-        failed = False
         for ev in evidence:
             path = ev["path"]
             if path not in file_cache:
@@ -299,18 +304,17 @@ def _verify_and_filter_planned_issues(
                     )
                 except Exception as e:
                     problems.append(f"{item['title']!r}: failed to read `{path}`@{branch}: {e}")
-                    failed = True
-                    break
+                    continue
             if not _snippet_found_in_file(ev["snippet"], file_cache[path]):
                 problems.append(
                     f"{item['title']!r}: snippet for `{path}` not found on `{branch}` "
                     f"(snippet={ev['snippet'][:120]!r})"
                 )
-                failed = True
-                break
+                continue
             verified.append(ev)
 
-        if failed:
+        if not verified:
+            problems.append(f"{item['title']!r}: no evidence snippets verified; dropping issue")
             continue
         enriched = dict(item)
         enriched["evidence"] = verified
@@ -322,9 +326,10 @@ def _verify_and_filter_planned_issues(
 _EVIDENCE_RETRY_SUFFIX = """
 
 ## Correction required
-Your previous plan failed evidence verification. Re-read files with GitHub MCP using the configured branch as
-`ref`, then return JSON again. Every `assign_to_agent: true` issue MUST include `evidence` with `path` +
-`snippet` copied **verbatim** from those MCP reads. Do not invent code that is not in the repository.
+Your previous plan failed evidence verification. Re-read **text/source** files with GitHub MCP using the
+configured branch as `ref`, then return JSON again. Every `assign_to_agent: true` issue MUST include
+`evidence` with `path` + `snippet` copied **verbatim** from those MCP reads. Do not invent code that is not
+in the repository. Do not use binary asset paths (e.g. `.png`) as evidence — cite the code that references them.
 """
 
 
