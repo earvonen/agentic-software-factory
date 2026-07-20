@@ -5,7 +5,8 @@
 #   GITHUB_PAT   Raw GitHub PAT for github-mcp (no "Bearer " prefix)
 #   VLLM_URL     OpenAI-compatible vLLM base URL, must end with /v1
 #
-# Deploys: AI gateway, shared requirements PVC, spec collector, scribe, developer, review agents.
+# Deploys: AI gateway, shared requirements PVC, spec collector, scribe, developer,
+# review, fixer, and rummager agents. Enabled image builds run in parallel.
 #
 # Usage:
 #   cp deploy/env.example deploy/.env   # edit values
@@ -457,7 +458,8 @@ echo "==> Deploying agentic software factory to namespace ${NAMESPACE}" >&2
 echo "    VLLM_URL=${VLLM_URL}" >&2
 
 OVERLAY_DIR="$(render_gateway_overlay "${NAMESPACE}" "${VLLM_URL}" "${GITHUB_PAT}" "${VLLM_API_TOKEN}")"
-trap 'rm -rf "${OVERLAY_DIR}"' EXIT
+BUILD_LOG_DIR="$(mktemp -d)"
+trap 'rm -rf "${OVERLAY_DIR}" "${BUILD_LOG_DIR}"' EXIT
 
 apply_gateway_overlay "${OVERLAY_DIR}" "${NAMESPACE}"
 
@@ -470,52 +472,59 @@ if oc get deployment llamastack -n "${NAMESPACE}" >/dev/null 2>&1; then
     echo "warning: llamastack rollout did not finish within 180s; check: oc get pods -n ${NAMESPACE} -l app=llama-stack" >&2
 fi
 
-if [[ "${BUILD_SPEC_COLLECTOR}" == "1" ]]; then
-  build_spec_collector_image "${NAMESPACE}"
-else
-  echo "==> Skipping Spec collector image build (BUILD_SPEC_COLLECTOR=${BUILD_SPEC_COLLECTOR})" >&2
+# --- Image builds (parallel) -------------------------------------------------
+maybe_start_build() {
+  local flag="$1"
+  local name="$2"
+  local fn="$3"
+  if [[ "${flag}" == "1" ]]; then
+    echo "==> Scheduling ${name} image build (parallel)" >&2
+    (
+      set -euo pipefail
+      "${fn}" "${NAMESPACE}"
+    ) >"${BUILD_LOG_DIR}/${name}.log" 2>&1 &
+    BUILD_PIDS+=("$!")
+    BUILD_NAMES+=("${name}")
+  else
+    echo "==> Skipping ${name} image build (${flag})" >&2
+  fi
+}
+
+BUILD_PIDS=()
+BUILD_NAMES=()
+
+echo "==> Starting enabled image builds in parallel" >&2
+maybe_start_build "${BUILD_SPEC_COLLECTOR}" spec-collector build_spec_collector_image
+maybe_start_build "${BUILD_SCRIBE_AGENT}" scribe-agent build_scribe_agent_image
+maybe_start_build "${BUILD_DEVELOPER_AGENT}" developer-agent build_developer_agent_image
+maybe_start_build "${BUILD_REVIEW_AGENT}" review-agent build_review_agent_image
+maybe_start_build "${BUILD_FIXER_AGENT}" fixer-agent build_fixer_agent_image
+maybe_start_build "${BUILD_RUMMAGER_AGENT}" rummager-agent build_rummager_agent_image
+
+BUILD_FAIL=0
+for i in "${!BUILD_PIDS[@]}"; do
+  pid="${BUILD_PIDS[$i]}"
+  name="${BUILD_NAMES[$i]}"
+  if wait "${pid}"; then
+    echo "==> ${name} image build succeeded" >&2
+  else
+    echo "error: ${name} image build failed (last lines of ${BUILD_LOG_DIR}/${name}.log):" >&2
+    tail -n 50 "${BUILD_LOG_DIR}/${name}.log" >&2 || true
+    BUILD_FAIL=1
+  fi
+done
+
+if [[ "${BUILD_FAIL}" -ne 0 ]]; then
+  echo "error: one or more image builds failed; not applying agent manifests" >&2
+  exit 1
 fi
 
+# --- Apply manifests (after images are ready) --------------------------------
 apply_spec_collector "${NAMESPACE}"
-
-if [[ "${BUILD_SCRIBE_AGENT}" == "1" ]]; then
-  build_scribe_agent_image "${NAMESPACE}"
-else
-  echo "==> Skipping Scribe agent image build (BUILD_SCRIBE_AGENT=${BUILD_SCRIBE_AGENT})" >&2
-fi
-
 apply_scribe_agent "${NAMESPACE}"
-
-if [[ "${BUILD_DEVELOPER_AGENT}" == "1" ]]; then
-  build_developer_agent_image "${NAMESPACE}"
-else
-  echo "==> Skipping Developer agent image build (BUILD_DEVELOPER_AGENT=${BUILD_DEVELOPER_AGENT})" >&2
-fi
-
 apply_developer_agent "${NAMESPACE}"
-
-if [[ "${BUILD_REVIEW_AGENT}" == "1" ]]; then
-  build_review_agent_image "${NAMESPACE}"
-else
-  echo "==> Skipping Review agent image build (BUILD_REVIEW_AGENT=${BUILD_REVIEW_AGENT})" >&2
-fi
-
 apply_review_agent "${NAMESPACE}"
-
-if [[ "${BUILD_FIXER_AGENT}" == "1" ]]; then
-  build_fixer_agent_image "${NAMESPACE}"
-else
-  echo "==> Skipping Fixer agent image build (BUILD_FIXER_AGENT=${BUILD_FIXER_AGENT})" >&2
-fi
-
 apply_fixer_agent "${NAMESPACE}"
-
-if [[ "${BUILD_RUMMAGER_AGENT}" == "1" ]]; then
-  build_rummager_agent_image "${NAMESPACE}"
-else
-  echo "==> Skipping Rummager agent image build (BUILD_RUMMAGER_AGENT=${BUILD_RUMMAGER_AGENT})" >&2
-fi
-
 apply_rummager_agent "${NAMESPACE}"
 
 echo "==> Deployment complete. Resources in ${NAMESPACE}:" >&2
