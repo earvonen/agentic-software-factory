@@ -32,7 +32,7 @@ After deploying, you can write requirements in the **spec collector** UI, let ag
 
 Product owners and engineers often brainstorm in documents, chat, or ad hoc notes. Turning those notes into tracked work, correct implementations, and stable releases still depends on humans copying context between tools. The agentic software factory closes that gap by chaining agents that each own one step of delivery.
 
-The **Scribe** agent is the only agent that reads cluster data from a local mount: it reads text files from the shared persistent volume written by the **spec collector**, then uses the **AI gateway** to break them into GitHub issues. The **Developer** agent watches for issues labeled for automation, implements changes in the application repository, and opens pull requests—all through the gateway. The **Review** agent compares each open pull request against the originating issue via the gateway; when the implementation matches the spec, it approves and merges. The **Fixer** agent queries Tekton pipeline status through the gateway's **Kubernetes MCP**, performs root-cause analysis, and opens fix pull requests when it can. The **Rummager** agent queries demo application logs through the same **Kubernetes MCP**, investigates error patterns, and files GitHub issues when it finds likely defects.
+The **Scribe** agent is the only agent that reads cluster data from a local mount: it reads text files from the shared persistent volume written by the **spec collector**, then uses the **AI gateway** to break them into GitHub issues. The **Developer** agent watches for issues labeled for automation, implements changes in the application repository, and opens pull requests—all through the gateway. The **Review** agent compares each open pull request against the originating issue via the gateway; when the implementation matches the spec, it approves and merges. The **Fixer** agent queries Tekton pipeline status through the gateway's **Kubernetes MCP**, performs root-cause analysis, and opens fix pull requests when it can. The **Rummager** agent queries demo application logs through the same **Kubernetes MCP**, investigates error patterns, and files GitHub issues with root-cause analysis via **GitHub MCP** when it finds likely defects.
 
 At the center sits the **AI gateway** (`apps/llama-stack-kube-github`): a **Llama Stack** deployment that abstracts **LLM inference** (via **vLLM**) and in-cluster **MCP servers** for **GitHub** and **Kubernetes/OpenShift**. Except for the Scribe agent's read of the shared PV, every agent talks only to this gateway—for model reasoning, GitHub API actions, application logs, and Tekton status—instead of holding separate credentials or direct cluster clients.
 
@@ -140,6 +140,7 @@ Before running the install script, ensure you have:
    | `BUILD_SCRIBE_AGENT` | No | Build and push Scribe agent image from `apps/scribe-agent` (default `1`) |
    | `BUILD_REVIEW_AGENT` | No | Build and push Review agent image from `apps/review-agent` (default `1`) |
    | `BUILD_FIXER_AGENT` | No | Build and push Fixer agent image from `apps/fixer-agent` (default `1`) |
+   | `BUILD_RUMMAGER_AGENT` | No | Build and push Rummager agent image from `apps/rummager-agent` (default `1`) |
    | `DEVELOPER_GIT_CLONE_URL` | No | Target **application** GitHub repo (any app; factory is workload-agnostic) |
    | `DEVELOPER_GIT_BRANCH` | No | Override target branch |
    | `DEVELOPER_ISSUE_LABEL` | No | Override issue label filter |
@@ -151,6 +152,10 @@ Before running the install script, ensure you have:
    | `FIXER_PIPELINE_NAME` | No | Tekton `Pipeline` name Fixer reacts to (default `redhat-screensaver-build`) |
    | `FIXER_POLL_INTERVAL_SECONDS` | No | Sleep between Fixer polls (default `120`) |
    | `FIXER_MAX_COMPLETION_AGE_SECONDS` | No | Only consider failures whose `completionTime` is within this window (default `120`, same as poll) |
+   | `RUMMAGER_WATCH_NAMESPACE` | No | Namespace Rummager watches for labeled pods (default `agentic-demo`) |
+   | `RUMMAGER_POD_LABEL_NAME` / `RUMMAGER_POD_LABEL_VALUE` | No | Pod selector (default `app` / `redhat-screensaver`) |
+   | `RUMMAGER_GIT_REPOSITORY` | No | Target `owner/repo` for fix PRs (default sample screensaver) |
+   | `RUMMAGER_GIT_BRANCH` | No | PR base / MCP ref (default `test` for sample) |
 
 3. Deploy the stack:
 
@@ -159,7 +164,7 @@ Before running the install script, ensure you have:
    ./deploy/deploy.sh
    ```
 
-   The deploy script applies the AI gateway (Llama Stack + MCP servers; MCP connectors come from `config.yaml`) with your `GITHUB_PAT` and `VLLM_URL`, provisions the shared requirements PVC, builds and deploys the **spec collector** (unless `BUILD_SPEC_COLLECTOR=0`), builds and deploys the **Scribe** agent (unless `BUILD_SCRIBE_AGENT=0`), builds and deploys the **Developer** agent (unless `BUILD_DEVELOPER_AGENT=0`), builds and deploys the **Review** agent (unless `BUILD_REVIEW_AGENT=0`), and builds and deploys the **Fixer** agent (unless `BUILD_FIXER_AGENT=0`). Optional agent egress NetworkPolicies live in `deploy/agent-network-policies.yaml` (apply manually; see `docs/known-gaps.md`). Point agents at any GitHub app via `DEVELOPER_GIT_CLONE_URL` (see [Sample / BYO workload](docs/sample-workload.md)); Fixer instead watches Tekton `PipelineRun`s directly via `FIXER_WATCH_NAMESPACE` / `FIXER_PIPELINE_NAME`.
+   The deploy script applies the AI gateway (Llama Stack + MCP servers; MCP connectors come from `config.yaml`) with your `GITHUB_PAT` and `VLLM_URL`, provisions the shared requirements PVC, builds and deploys the **spec collector** (unless `BUILD_SPEC_COLLECTOR=0`), builds and deploys the **Scribe** agent (unless `BUILD_SCRIBE_AGENT=0`), builds and deploys the **Developer** agent (unless `BUILD_DEVELOPER_AGENT=0`), builds and deploys the **Review** agent (unless `BUILD_REVIEW_AGENT=0`), builds and deploys the **Fixer** agent (unless `BUILD_FIXER_AGENT=0`), and builds and deploys the **Rummager** agent (unless `BUILD_RUMMAGER_AGENT=0`). Optional agent egress NetworkPolicies live in `deploy/agent-network-policies.yaml` (apply manually; see `docs/known-gaps.md`). Point agents at any GitHub app via `DEVELOPER_GIT_CLONE_URL` (see [Sample / BYO workload](docs/sample-workload.md)); Fixer watches Tekton `PipelineRun`s via `FIXER_WATCH_NAMESPACE` / `FIXER_PIPELINE_NAME`; Rummager watches labeled pods via `RUMMAGER_POD_LABEL_*`.
 
 ### Validating the deployment
 
@@ -206,7 +211,7 @@ Before running the install script, ensure you have:
    ./call-llama-with-kubernetes.sh
    ```
 
-8. Confirm the **Rummager** agent files GitHub issues when error lines appear in demo application logs (queried via **Kubernetes MCP** through the gateway, once that agent is deployed).
+8. Confirm the **Rummager** agent files a GitHub issue when error lines appear in demo application logs (queried via **Kubernetes MCP** through the gateway; `oc logs -l app=rummager-agent -n agentic-demo`).
 
 **AI transparency in the UI:** The browser and screensaver surfaces that display AI-generated summaries or recommendations must label that content as AI-generated and show a persistent reminder to verify accuracy before acting on it. Implement visible badges or inline notices near every AI-produced element—not a one-time dismissible dialog.
 
@@ -233,7 +238,7 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 │   ├── spec-collector/            # Requirement capture UI → shared PVC
 │   ├── scribe-agent/              # PV text → GitHub issues
 │   ├── fixer-agent/               # Tekton failure → fix PR
-│   └── rummager-agent/            # (planned) log errors → GitHub issues
+│   └── rummager-agent/            # labeled pod log errors → GitHub issues (RCA)
 ├── deploy/
 │   ├── deploy.sh                  # Deploy full stack (requires GITHUB_PAT, VLLM_URL)
 │   ├── agent-network-policies.yaml # Optional agent egress (apply manually)

@@ -375,6 +375,64 @@ build_fixer_agent_image() {
   oc start-build fixer-agent --from-dir="${app_dir}" --follow -n "${namespace}"
 }
 
+apply_rummager_agent() {
+  local namespace="$1"
+  local manifest="${ROOT}/apps/rummager-agent/deploy/openshift.yaml"
+  local tmp
+  tmp="$(mktemp)"
+
+  python3 - "${manifest}" "${tmp}" \
+    "${RUMMAGER_WATCH_NAMESPACE:-${RUMMAGER_KUBERNETES_NAMESPACE:-}}" \
+    "${RUMMAGER_POD_LABEL_VALUE:-}" \
+    "${RUMMAGER_GIT_REPOSITORY:-}" \
+    "${RUMMAGER_GIT_BRANCH:-}" <<'PY'
+import sys
+from pathlib import Path
+
+src, dest = Path(sys.argv[1]), Path(sys.argv[2])
+watch_ns, label_value, git_repo, git_branch = sys.argv[3:7]
+text = src.read_text().splitlines()
+out = []
+for line in text:
+    if watch_ns and ("RUMMAGER_KUBERNETES_NAMESPACE:" in line or "RUMMAGER_WATCH_NAMESPACE:" in line):
+        out.append(f'  RUMMAGER_KUBERNETES_NAMESPACE: "{watch_ns}"')
+    elif label_value and "RUMMAGER_POD_LABEL_VALUE:" in line:
+        out.append(f'  RUMMAGER_POD_LABEL_VALUE: "{label_value}"')
+    elif git_repo and "RUMMAGER_GIT_REPOSITORY:" in line:
+        out.append(f'  RUMMAGER_GIT_REPOSITORY: "{git_repo}"')
+    elif git_branch and "RUMMAGER_GIT_BRANCH:" in line:
+        out.append(f'  RUMMAGER_GIT_BRANCH: "{git_branch}"')
+    else:
+        out.append(line)
+dest.write_text("\n".join(out) + "\n")
+PY
+
+  echo "==> Applying Rummager agent manifests" >&2
+  oc apply -f "${tmp}" -n "${namespace}"
+  rm -f "${tmp}"
+}
+
+build_rummager_agent_image() {
+  local namespace="$1"
+  local app_dir="${ROOT}/apps/rummager-agent"
+
+  echo "==> Building Rummager agent image into namespace ${namespace}" >&2
+  oc apply -f "${app_dir}/deploy/imagestream.yaml" -n "${namespace}"
+
+  if ! oc get buildconfig rummager-agent -n "${namespace}" >/dev/null 2>&1; then
+    oc new-build --binary \
+      --name=rummager-agent \
+      --to=rummager-agent:latest \
+      -n "${namespace}" \
+      --strategy=docker
+  fi
+
+  oc patch buildconfig rummager-agent -n "${namespace}" --type=merge -p \
+    '{"spec":{"strategy":{"dockerStrategy":{"dockerfilePath":"Containerfile"}}}}'
+
+  oc start-build rummager-agent --from-dir="${app_dir}" --follow -n "${namespace}"
+}
+
 load_deploy_env
 require_oc
 
@@ -387,6 +445,7 @@ BUILD_SPEC_COLLECTOR="${BUILD_SPEC_COLLECTOR:-1}"
 BUILD_SCRIBE_AGENT="${BUILD_SCRIBE_AGENT:-1}"
 BUILD_REVIEW_AGENT="${BUILD_REVIEW_AGENT:-1}"
 BUILD_FIXER_AGENT="${BUILD_FIXER_AGENT:-1}"
+BUILD_RUMMAGER_AGENT="${BUILD_RUMMAGER_AGENT:-1}"
 
 require_env GITHUB_PAT
 require_env VLLM_URL
@@ -448,6 +507,14 @@ else
 fi
 
 apply_fixer_agent "${NAMESPACE}"
+
+if [[ "${BUILD_RUMMAGER_AGENT}" == "1" ]]; then
+  build_rummager_agent_image "${NAMESPACE}"
+else
+  echo "==> Skipping Rummager agent image build (BUILD_RUMMAGER_AGENT=${BUILD_RUMMAGER_AGENT})" >&2
+fi
+
+apply_rummager_agent "${NAMESPACE}"
 
 echo "==> Deployment complete. Resources in ${NAMESPACE}:" >&2
 oc get deploy,pods,svc,route -n "${NAMESPACE}" 2>/dev/null || true

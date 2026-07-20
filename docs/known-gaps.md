@@ -60,6 +60,25 @@ filtering.
 (the sample screensaver's Tekton `Pipeline`); override via `FIXER_PIPELINE_NAME` / `deploy/.env` for
 other workloads.
 
+## Rummager agent — gateway compliance
+
+Rummager (`apps/rummager-agent/`) polls labeled application pods for error-like logs and **files a
+GitHub issue** with root-cause analysis (not a PR) entirely through the Llama Stack Responses API.
+No git clone, no `kubernetes` Python client; empty workspace staging only. Pod lists and logs use
+Kubernetes MCP (`pods_list_in_namespace` / `resources_list` / `resources_get` / `pods_log`), with
+kubectl-table + YAML parsing and per-container `pods_log` (same lessons as Fixer).
+
+| Gap | Location | Fix direction |
+|-----|----------|---------------|
+| ~~**`kubernetes` client lists pods / reads logs directly**~~ | ~~standalone rummager-agent `k8s_pods.py`~~ | **Fixed:** `mcp_kubernetes.py` via openshift MCP (Responses API) |
+| ~~**GitPython clones directly**~~ | ~~standalone rummager-agent `git_repo.clone_repository`~~ | **Fixed:** empty workspace; GitHub MCP only |
+| ~~**Chat Completions + client-side `tool_runtime.invoke_tool`**~~ | ~~standalone rummager-agent `llama_tools.py`~~ | **Fixed:** Responses API loop with GitHub + openshift MCP connectors |
+| ~~**In-pod RBAC for `pods`/`pods/log`**~~ | ~~standalone `deploy/openshift.yaml` Role~~ | **Fixed:** removed; access via Kubernetes MCP SA |
+| ~~**Opened fix PRs instead of RCA issues**~~ | ~~early factory port mirrored Fixer PR flow~~ | **Fixed:** aligned with standalone `c35315b` — issue-only prompts; block PR/code-mutation MCP tools; `create_issue_via_mcp` fallback |
+
+**Assumption:** defaults select `app=redhat-screensaver` in `agentic-demo` targeting
+`earvonen/redhat-screensaver` on branch `test`; override via ConfigMap / `deploy/.env`.
+
 ## Agent network isolation
 
 Agents have **no direct GitHub client code** (no git clone/push; GitHub only via Llama Stack). Optional egress hardening lives in `deploy/agent-network-policies.yaml` (DNS 53+5353 + TCP **8321** in-namespace). **Not applied by `deploy/deploy.sh`** — apply manually when desired:
@@ -74,6 +93,7 @@ oc apply -f deploy/agent-network-policies.yaml -n agentic-demo
 | ~~**Egress NetworkPolicy broke DNS**~~ | OpenShift CoreDNS uses pod port **5353** | **Fixed:** optional manifest allows DNS 53+5353 to `openshift-dns` |
 | ~~**End-to-end validation under policy**~~ | Cluster | **Fixed (2026-07-16):** spec → Scribe issue #129 → Developer [PR #130](https://github.com/earvonen/redhat-screensaver/pull/130) with policies applied |
 | ~~**Fixer agent pod not covered**~~ | ~~`deploy/agent-network-policies.yaml`~~ | **Fixed:** added `fixer-agent-egress` (same DNS + Llama Stack :8321 pattern) |
+| ~~**Rummager agent pod not covered**~~ | ~~`deploy/agent-network-policies.yaml`~~ | **Fixed:** added `rummager-agent-egress` |
 
 ## AI gateway — GitHub MCP content forwarding
 
@@ -83,7 +103,7 @@ oc apply -f deploy/agent-network-policies.yaml -n agentic-demo
 
 ## Quickstart publication (ongoing)
 
-See root `README.md` and [rh-ai-quickstart CONTRIBUTING](https://github.com/rh-ai-quickstart/ai-quickstart-contrib/blob/main/CONTRIBUTING.md). Outstanding blockers include the missing Rummager agent and “See it in action” demo assets.
+See root `README.md` and [rh-ai-quickstart CONTRIBUTING](https://github.com/rh-ai-quickstart/ai-quickstart-contrib/blob/main/CONTRIBUTING.md). Outstanding blockers include “See it in action” demo assets.
 
 | Item | Status |
 |------|--------|
@@ -93,7 +113,7 @@ See root `README.md` and [rh-ai-quickstart CONTRIBUTING](https://github.com/rh-a
 | **Developer agent** (`apps/developer-agent/`) | Implemented; issues → PRs via gateway only (no direct GitHub egress) |
 | **Review agent** (`apps/review-agent/`) | Implemented; open PRs → merge when linked issue is satisfied |
 | **Fixer agent** (`apps/fixer-agent/`) | Implemented; failed Tekton `PipelineRun`s → fix PR via GitHub MCP + openshift (Kubernetes) MCP only |
-| **Rummager agent** | **Planned** — not yet in `apps/` |
-| **Agent NetworkPolicies** | Optional (`deploy/agent-network-policies.yaml`, includes `fixer-agent-egress`); not applied by `deploy.sh` |
+| **Rummager agent** (`apps/rummager-agent/`) | Implemented; labeled pod log errors → GitHub issue (RCA) via GitHub MCP + openshift MCP only |
+| **Agent NetworkPolicies** | Optional (`deploy/agent-network-policies.yaml`, includes Fixer + Rummager egress); not applied by `deploy.sh` |
 | **Spec → Scribe → Developer → Review** | Validated (2026-07-17): e.g. issue [#135](https://github.com/earvonen/redhat-screensaver/issues/135) through merge; earlier under optional NetworkPolicies: #129 → [PR #130](https://github.com/earvonen/redhat-screensaver/pull/130) |
-| **Unified deploy** | Gateway + spec collector + Scribe + Developer + Review + Fixer (no in-repo demo app) |
+| **Unified deploy** | Gateway + spec collector + Scribe + Developer + Review + Fixer + Rummager (no in-repo demo app) |
