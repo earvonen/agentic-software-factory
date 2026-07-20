@@ -451,6 +451,8 @@ require_env GITHUB_PAT
 require_env VLLM_URL
 VLLM_URL="$(normalize_vllm_url "${VLLM_URL}")"
 
+DEPLOY_START_EPOCH="$(date +%s)"
+
 echo "==> Deploying agentic software factory to namespace ${NAMESPACE}" >&2
 echo "    VLLM_URL=${VLLM_URL}" >&2
 
@@ -518,3 +520,8 @@ apply_rummager_agent "${NAMESPACE}"
 
 echo "==> Deployment complete. Resources in ${NAMESPACE}:" >&2
 oc get deploy,pods,svc,route -n "${NAMESPACE}" 2>/dev/null || true
+
+DEPLOY_ELAPSED_SEC="$(( $(date +%s) - DEPLOY_START_EPOCH ))"
+DEPLOY_ELAPSED_MIN="$(( DEPLOY_ELAPSED_SEC / 60 ))"
+DEPLOY_ELAPSED_REM="$(( DEPLOY_ELAPSED_SEC % 60 ))"
+echo "==> Deploy finished in ${DEPLOY_ELAPSED_MIN}m ${DEPLOY_ELAPSED_REM}s (${DEPLOY_ELAPSED_SEC}s total)" >&2
