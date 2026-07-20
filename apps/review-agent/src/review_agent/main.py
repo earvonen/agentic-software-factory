@@ -417,12 +417,16 @@ def process_pull(
     logger.info("Model reply (excerpt): %s", model_reply[:2000])
     addresses, reason = _parse_review_verdict(model_reply)
     if addresses is None:
-        logger.warning("No clear verdict for PR #%s; marking llm_error", pr_number)
+        logger.warning(
+            "No clear verdict for PR #%s (%s); will retry on a later poll",
+            pr_number,
+            reason,
+        )
         state.record_outcome(
             pr_number,
             head_sha,
             "llm_error",
-            {"model_excerpt": model_reply[:8000]},
+            {"model_excerpt": model_reply[:8000], "parse_detail": reason},
         )
         return
 

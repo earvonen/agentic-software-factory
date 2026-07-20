@@ -104,6 +104,21 @@ h1 {
   line-height: 1.4;
 }
 
+.ai-badge {
+  display: inline-block;
+  margin: 0 0.35rem 0.35rem 0;
+  padding: 0.15rem 0.45rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #e6edf3;
+  background: #21262d;
+  border: 1px solid #388bfd;
+  border-radius: 999px;
+  vertical-align: middle;
+}
+
 .btn-submit {
   display: block;
   width: 100%;

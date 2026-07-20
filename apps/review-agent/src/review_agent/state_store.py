@@ -15,8 +15,8 @@ TERMINAL_OUTCOMES = frozenset(
         "dry_run_would_merge",
         "rejected",
         "skipped_no_issue",
-        "llm_error",
-        "merge_failed",
+        # llm_error / merge_failed are retryable — parse glitches and transient MCP
+        # merge failures should not permanently abandon an otherwise good PR.
         "skipped_not_mergeable",
     }
 )

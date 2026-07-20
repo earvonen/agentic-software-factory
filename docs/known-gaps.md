@@ -101,19 +101,44 @@ oc apply -f deploy/agent-network-policies.yaml -n agentic-demo
 |-----|----------|---------------|
 | ~~**`get_file_contents` bodies dropped**~~ | GitHub MCP returns file text as MCP `resource`; Llama Stack Responses forwards only `type=text` | **Fixed:** `mcp-flatten` sidecar (`openshift/github-mcp-flatten-proxy.py`) rewrites resources → text before nginx exposes `:8080` |
 
-## Quickstart publication (ongoing)
+## Quickstart publication checklist
 
-See root `README.md` and [rh-ai-quickstart CONTRIBUTING](https://github.com/rh-ai-quickstart/ai-quickstart-contrib/blob/main/CONTRIBUTING.md). Outstanding blockers include “See it in action” demo assets.
+See root [`README.md`](../README.md) and [rh-ai-quickstart CONTRIBUTING](https://github.com/rh-ai-quickstart/ai-quickstart-contrib/blob/main/CONTRIBUTING.md).
+
+### Level 1 — Community (in progress → completed)
 
 | Item | Status |
 |------|--------|
-| **Spec collector** (`apps/spec-collector/`) | Implemented; deploy via `deploy/deploy.sh` + `factory-requirements` PVC |
-| **Sample workload** | **External** (not packaged here). Agents use `*_GIT_CLONE_URL`; see [sample-workload.md](sample-workload.md). Optional demo: [redhat-screensaver](https://github.com/earvonen/redhat-screensaver) |
-| **Scribe agent** (`apps/scribe-agent/`) | Implemented; reads shared PVC, creates GitHub issues via gateway (evidence verify on `SCRIBE_GIT_BRANCH`) |
-| **Developer agent** (`apps/developer-agent/`) | Implemented; issues → PRs via gateway only (no direct GitHub egress) |
-| **Review agent** (`apps/review-agent/`) | Implemented; open PRs → merge when linked issue is satisfied |
-| **Fixer agent** (`apps/fixer-agent/`) | Implemented; failed Tekton `PipelineRun`s → fix PR via GitHub MCP + openshift (Kubernetes) MCP only |
-| **Rummager agent** (`apps/rummager-agent/`) | Implemented; labeled pod log errors → GitHub issue (RCA) via GitHub MCP + openshift MCP only |
-| **Agent NetworkPolicies** | Optional (`deploy/agent-network-policies.yaml`, includes Fixer + Rummager egress); not applied by `deploy.sh` |
-| **Spec → Scribe → Developer → Review** | Validated (2026-07-17): e.g. issue [#135](https://github.com/earvonen/redhat-screensaver/issues/135) through merge; earlier under optional NetworkPolicies: #129 → [PR #130](https://github.com/earvonen/redhat-screensaver/pull/130) |
-| **Unified deploy** | Gateway + spec collector + Scribe + Developer + Review + Fixer + Rummager (no in-repo demo app) |
+| README structure (title, short desc, architecture, requirements, deploy, delete, tags) | Done |
+| `LICENSE` (Apache-2.0) | Done |
+| `docs/images/` (architecture + spec collector screenshot + E2E flow) | Done |
+| Unified `deploy/deploy.sh` + `deploy/delete.sh` + `factory-agent-config` | Done |
+| Spec collector + Scribe + Developer + Review + Fixer + Rummager | Done (gateway-only agents) |
+| Sample workload | External / BYO — [sample-workload.md](sample-workload.md) |
+| Spec → Scribe → Developer → Review E2E | Validated (multi-issue/PR path; e.g. issues [#144](https://github.com/earvonen/redhat-screensaver/issues/144)/[#145](https://github.com/earvonen/redhat-screensaver/issues/145)) |
+| Agent NetworkPolicies | Optional (`deploy/agent-network-policies.yaml`); not applied by `deploy.sh` |
+| **Org handoff (you)** | Pending — see below |
+
+**Org handoff (outside this repo):**
+
+1. [Request membership](https://github.com/rh-ai-quickstart/ai-quickstart-contrib/issues/new/choose) in `rh-ai-quickstart` (or ask an owner to transfer).
+2. Transfer or fork this repository into `rh-ai-quickstart/` (keep a descriptive name).
+3. Set GitHub **About** to a one-sentence what/why description (can reuse the README short description).
+4. Set topic `work-in-progress` while packaging; switch to `completed` when you consider Level 1 done.
+5. Confirm README **Tags** industry (`Media and IT services`) and product (`Red Hat OpenShift AI`) match the CONTRIBUTING lists.
+
+### Level 2 — Catalog (deferred backlog)
+
+Not required for Level 1 / org listing. Track for redhat.com publication ([PUBLISHING.md](https://github.com/rh-ai-quickstart/ai-quickstart-contrib/blob/main/PUBLISHING.md)):
+
+| Item | Status |
+|------|--------|
+| Arcade + video for “See it in action” | Deferred (screenshots + validation steps stand in for now) |
+| Content Toolbox / trademark / WCAG polish pass | Deferred |
+| Submit submodule PR to [ai-quickstart-pub](https://github.com/rh-ai-quickstart/ai-quickstart-pub) | Deferred |
+| Optional: apply NetworkPolicies by default in `deploy.sh` | Deferred |
+| Optional: deeper Fixer/Rummager guided validation in README | Deferred |
+
+### Architecture status (agents)
+
+Gateway compliance for Developer, Scribe, Review, Fixer, and Rummager is complete (Responses API + MCP only; no direct GitHub/kube clients). Historical gap tables above remain as an audit trail.

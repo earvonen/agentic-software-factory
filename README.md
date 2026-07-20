@@ -24,7 +24,7 @@ Deploy an agentic software factory where AI agents turn notes into GitHub issues
 
 ## Overview
 
-Software teams lose time translating ideas into tickets, implementations, reviews, and production fixes. This quickstart demonstrates an **agentic software factory**: a set of specialized AI agents that collaborate around a GitHub-hosted application—so you can watch the full development lifecycle run with minimal manual handoffs. A small external sample (e.g. a bouncing-logo screensaver) is optional; the factory itself is workload-agnostic.
+Software teams lose time translating ideas into tickets, implementations, reviews, and production fixes. This AI quickstart demonstrates an **agentic software factory** on OpenShift AI: specialized agents collaborate around a GitHub-hosted application so you can watch the development lifecycle run with minimal manual handoffs. A small external sample app is optional; the factory itself is workload-agnostic.
 
 After deploying, you can write requirements in the **spec collector** UI, let agents file and implement GitHub work, automatically review pull requests against the original spec, repair broken Tekton pipelines, and open issues when application logs show errors.
 
@@ -40,7 +40,11 @@ Together with an optional **sample application** on **Red Hat® OpenShift® AI**
 
 ### See it in action
 
-An interactive Arcade and video walkthrough are planned for a later revision of this quickstart. Until then, follow [Validating the deployment](#validating-the-deployment) to exercise the factory end to end on your own cluster.
+![Spec collector UI: title, requirement textarea, AI pipeline input badge with verify notice, and Save specification button](docs/images/spec-collector-ui.png)
+
+![End-to-end flow from Spec collector through Scribe, Developer, and Review to merge](docs/images/factory-e2e-flow.svg)
+
+An interactive Arcade and short video are planned for a later catalog revision. Until then, use the screenshots above and [Validating the deployment](#validating-the-deployment) to exercise the factory on your own cluster (multi-feature notes become multiple issues and PRs; Review merges each PR that matches its linked issue).
 
 ### Architecture diagrams
 
@@ -60,27 +64,35 @@ An interactive Arcade and video walkthrough are planned for a later revision of 
 
 ### Minimum hardware requirements
 
-**Demo application and agents (combined, excluding inference)**
+Figures below are taken from the Deployments and PVCs in this repository (requests/limits as declared). They do **not** include an optional sample app (e.g. screensaver) or in-cluster **vLLM**.
 
-- CPU: 4 vCPU requested / 8 vCPU limit across agent Deployments
-- Memory: 8 GiB requested / 16 GiB limit across agent Deployments
-- Storage: 10 GiB persistent volume for shared requirement files and Llama Stack state
+**Factory namespace (AI gateway + five agents + spec collector)**
 
-**LLM inference (vLLM on OpenShift AI)**
+| Resource | Requests (sum) | Limits (where set) |
+|----------|----------------|--------------------|
+| CPU | ~1.1 vCPU (`1050m`: 5×`100m` agents + `50m` spec collector + `500m` Llama Stack) | Agents have **no** CPU limit; spec collector `500m`; Llama Stack `2` |
+| Memory | ~3.4 GiB (5×`256Mi` + `128Mi` + `2Gi`) | ~18 GiB (5×`2Gi` agents + `256Mi` spec collector + `8Gi` Llama Stack) |
+| Storage | — | `10Gi` PVC `factory-requirements` + `20Gi` Llama Stack distribution volume |
 
-- CPU: 8 vCPU requested / 16 vCPU limit
-- Memory: 32 GiB requested / 64 GiB limit
-- GPU: 1 NVIDIA GPU with at least 24 GiB VRAM (for example NVIDIA L4, A10, L40S, or T4 class accelerators)
-- Storage: 50 GiB for model weights (exact size depends on the model you serve)
+GitHub MCP and Kubernetes MCP Deployments in this repo do not set resource requests/limits; budget a little extra CPU/memory for those pods in practice.
 
-> **Note:** If you use an external model endpoint instead of in-cluster vLLM, the GPU node is not required on your factory namespace; you still need network access from Llama Stack to that endpoint.
+**LLM inference (vLLM or other OpenAI-compatible endpoint — not deployed by this quickstart)**
+
+Size the model server for the model you choose. A common mid-size GPU chat model often needs roughly:
+
+- GPU: 1 NVIDIA GPU with **≥24 GiB** VRAM (for example L4, A10, or L40S class)
+- Node CPU / memory: on the order of **8–16** vCPU and **32–64 GiB** (depends on ServingRuntime / model)
+- Storage: enough for weights (often **tens of GiB**; check the model card)
+
+> **Note:** If `VLLM_URL` points at an endpoint outside the factory namespace, you do not need a GPU node in `agentic-demo`; Llama Stack only needs network reachability to that URL.
+
 
 ### Minimum software requirements
 
 Tested with:
 
 - **Red Hat OpenShift** 4.16 or later
-- **Red Hat OpenShift AI** 3.4 (RHOAI self-managed)
+- **OpenShift AI** 3.4 (RHOAI self-managed)
 - **Llama Stack** 0.7.x via the RHOAI-managed Llama Stack Operator (`registry.redhat.io/rhoai/odh-llama-stack-core-rhel9:v3.4`)
 - **vLLM** serving an OpenAI-compatible `/v1` API reachable from namespace `agentic-demo`
 - **Tekton Pipelines** operator (for Fixer agent pipeline monitoring)
@@ -91,7 +103,7 @@ Tested with:
 
 **One-time cluster setup (cluster administrator)**
 
-- Install **Red Hat OpenShift AI** and enable the Llama Stack Operator in the `DataScienceCluster`
+- Install OpenShift AI and enable the Llama Stack Operator in the `DataScienceCluster`
 - Ensure the cluster can pull `registry.redhat.io` images (global pull secret)
 - Install Tekton Pipelines if not already present
 
@@ -109,10 +121,10 @@ After the platform prerequisites exist, a regular OpenShift user with permission
 
 Before running the install script, ensure you have:
 
-1. A **Red Hat OpenShift** cluster with **OpenShift AI 3.4** installed and the Llama Stack Operator set to **Managed** in your `DataScienceCluster`.
+1. An OpenShift cluster with **OpenShift AI 3.4** installed and the Llama Stack Operator set to **Managed** in your `DataScienceCluster`.
 2. **`oc`** installed and logged in to the target cluster.
-3. **vLLM** (or another OpenAI-compatible endpoint) reachable from `agentic-demo`; set `VLLM_URL` in `apps/llama-stack-kube-github/openshift/configmap-mcp-endpoints.yaml` before deploy if the default Service URL does not match your environment.
-4. A **GitHub personal access token** with scopes required by your GitHub MCP toolsets. Store it in Secret `github-mcp-pat` (see `apps/llama-stack-kube-github/openshift/github-mcp-secret.yaml`)—use a raw token value, not a `Bearer` prefix. Factory agents talk only to Llama Stack; GitHub access is via the gateway MCP connector.
+3. **vLLM** (or another OpenAI-compatible endpoint) reachable from `agentic-demo`. Set `VLLM_URL` in `deploy/.env` (preferred) or in `apps/llama-stack-kube-github/openshift/configmap-mcp-endpoints.yaml` if you are applying the gateway overlay by hand.
+4. A **GitHub personal access token** with scopes required by your GitHub MCP toolsets. `deploy/deploy.sh` creates Secret `github-mcp-pat` from `GITHUB_PAT` in `deploy/.env`—use a raw token value, not a `Bearer` prefix. Factory agents talk only to Llama Stack; GitHub access is via the gateway MCP connector.
 
 ### Installation
 
@@ -164,7 +176,7 @@ Before running the install script, ensure you have:
 3. Deploy the stack:
 
    ```bash
-   chmod +x deploy/deploy.sh
+   chmod +x deploy/deploy.sh deploy/delete.sh
    ./deploy/deploy.sh
    ```
 
@@ -179,13 +191,13 @@ Before running the install script, ensure you have:
    oc get llamastackdistribution -n agentic-demo
    ```
 
-2. Open the **spec collector** Route and save a short requirement:
+2. Open the **spec collector** Route and save a short requirement (you can include multiple features; unrelated lines are ignored):
 
    ```bash
    oc get route spec-collector -n agentic-demo -o jsonpath='{.spec.host}{"\n"}'
    ```
 
-   Type text in the UI and click **Save specification**. Confirm the **Scribe** agent creates GitHub issues from that file (check `oc logs -l app=scribe-agent -n agentic-demo`).
+   Type text in the UI and click **Save specification**. Confirm the **Scribe** agent creates one GitHub issue per actionable item (`oc logs -l app=scribe-agent -n agentic-demo`). The UI shows a persistent **AI pipeline input** notice: submissions feed downstream AI agents—verify requirements and review generated issues and code before acting on them.
 
 3. Point agents at a GitHub application repo and (optionally) deploy that app separately — see [Sample / BYO workload](docs/sample-workload.md). For the sample screensaver:
 
@@ -201,9 +213,9 @@ Before running the install script, ensure you have:
    oc get route redhat-screensaver -n agentic-demo -o jsonpath='{.spec.host}{"\n"}'
    ```
 
-4. Label an issue for the Developer agent and confirm a pull request appears on the configured repository.
+4. Confirm the **Developer** agent opens a pull request for each labeled issue (`oc logs -l app=developer-agent -n agentic-demo`).
 
-5. Confirm the **Review** agent merges (or dry-runs) the PR when it matches the linked issue (`oc logs -l app=review-agent -n agentic-demo`).
+5. Confirm the **Review** agent merges each PR that matches its linked issue (`oc logs -l app=review-agent -n agentic-demo`). A multi-feature note should produce multiple issues and PRs; Review processes them independently.
 
 6. Break the configured Tekton `Pipeline` (e.g. push a failing commit) and confirm the **Fixer** agent picks up the failed `PipelineRun` and opens (or dry-runs, if `FIXER_DRY_RUN_NO_PR=true`) a fix pull request (`oc logs -l app=fixer-agent -n agentic-demo`).
 
@@ -218,19 +230,18 @@ Before running the install script, ensure you have:
 
 8. Confirm the **Rummager** agent files a GitHub issue when error lines appear in demo application logs (queried via **Kubernetes MCP** through the gateway; `oc logs -l app=rummager-agent -n agentic-demo`).
 
-**AI transparency in the UI:** The browser and screensaver surfaces that display AI-generated summaries or recommendations must label that content as AI-generated and show a persistent reminder to verify accuracy before acting on it. Implement visible badges or inline notices near every AI-produced element—not a one-time dismissible dialog.
-
 ### Delete
 
-To remove the quickstart, delete the namespace:
+To remove the quickstart:
 
 ```bash
-oc delete namespace agentic-demo
+./deploy/delete.sh
+# or: OPENSHIFT_NAMESPACE=agentic-demo oc delete namespace agentic-demo
 ```
 
 This removes all factory workloads in that namespace (agents, demo app, Llama Stack distribution, MCP Deployments, Routes, PVCs, and Tekton resources).
 
-**Not removed:** cluster-wide **OpenShift AI** operators, the `DataScienceCluster`, or Tekton operator installs. Cluster administrators manage those separately.
+**Not removed:** cluster-wide OpenShift AI operators, the `DataScienceCluster`, or Tekton operator installs. Cluster administrators manage those separately.
 
 ## Repository structure
 
@@ -246,13 +257,14 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 │   └── rummager-agent/            # labeled pod log errors → GitHub issues (RCA)
 ├── deploy/
 │   ├── deploy.sh                  # Deploy full stack (requires GITHUB_PAT, VLLM_URL)
+│   ├── delete.sh                  # Delete the factory namespace
 │   ├── factory-agent-config.yaml  # Shared agent settings (repo, branch, namespace, Llama Stack URL)
 │   ├── agent-network-policies.yaml # Optional agent egress (apply manually)
 │   ├── requirements-pvc.yaml      # Shared PVC for spec-collector + Scribe
 │   └── env.example                # Copy to deploy/.env (gitignored)
 ├── docs/
 │   ├── images/                    # Architecture diagrams and screenshots
-│   ├── known-gaps.md              # Architecture debt and publication blockers
+│   ├── known-gaps.md              # Architecture status and publication checklist
 │   └── sample-workload.md         # BYO / external sample GitHub app
 ├── LICENSE
 └── README.md
@@ -266,19 +278,20 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 - [Llama Stack documentation](https://llamastack.github.io/docs/)
 - [GitHub MCP Server](https://github.com/github/github-mcp-server)
 - [Sample workload (BYO / redhat-screensaver)](docs/sample-workload.md)
+- [AI quickstart contributing guide](https://github.com/rh-ai-quickstart/ai-quickstart-contrib/blob/main/CONTRIBUTING.md)
 
 ## Technical details
 
 | Component | Role | Notes |
 |-----------|------|-------|
 | **AI gateway** (`llama-stack-kube-github`) | Single contact point for agents | Hosts Llama Stack, routes inference to **vLLM**, and exposes **MCP** connectors for GitHub and Kubernetes/OpenShift—including Tekton status and application logs. The in-cluster **GitHub MCP** pod runs `github-mcp-server` + PAT-injecting nginx + a small **resource→text flatten** sidecar so Llama Stack forwards real `get_file_contents` bodies (MCP `resource` blocks are otherwise dropped). Agents set `LLAMA_STACK_BASE_URL` only; they do not call GitHub, the Kubernetes API, or cluster observability endpoints directly. |
-| **Spec collector** | Requirement text → shared PVC | Browser UI; writes `spec-*.txt` to `factory-requirements` for Scribe. No gateway access. |
+| **Spec collector** | Requirement text → shared PVC | Browser UI; writes `spec-*.txt` to `factory-requirements` for Scribe. Persistent **AI pipeline input** badge reminds users to verify AI outputs. |
 | **Scribe** | PV text → GitHub issues | **Only agent with direct filesystem access:** reads the shared PV mount. Uses the gateway for LLM parsing and GitHub MCP issue creation. |
 | **Developer** | Labeled issues → pull requests | Uses the gateway exclusively for the coding loop and GitHub MCP. |
 | **Review** | Open PRs → merge when spec matches | Uses the gateway for PR/issue context and merge; no git clone. |
 | **Fixer** | Failed Tekton runs → fix PR | Uses the gateway for RCA, **Kubernetes MCP** (Tekton/pipeline status), and **GitHub MCP** (fix pull request) |
 | **Rummager** | Error logs → GitHub issues | Uses the gateway for RCA, **Kubernetes MCP** (application logs), and **GitHub MCP** (issue filing) |
-| **Sample / BYO app** | External GitHub workload | **Not in this repo.** Configure `*_GIT_CLONE_URL`; deploy the running UI from that app’s own manifests. See [docs/sample-workload.md](docs/sample-workload.md). |
+| **Sample / BYO app** | External GitHub workload | **Not in this repo.** Configure `FACTORY_GIT_CLONE_URL`; deploy the running UI from that app’s own manifests. See [docs/sample-workload.md](docs/sample-workload.md). |
 
 Except for the Scribe agent's read of the shared PV, no agent accesses cluster resources locally. The gateway consolidates **LLM** access and **MCP connectors** (`github`, `openshift` in stack config; agents may reference them via ids like `mcp-github`) so each agent shares the same inference endpoint. Deploy and configure the gateway first; agents depend on it at runtime.
 
@@ -286,8 +299,6 @@ Component-specific manifests, environment variables, and troubleshooting live un
 
 ## Tags
 
-- **Title:** Deploy an agentic software factory on OpenShift AI
-- **Description:** Deploy an agentic software factory where AI agents turn notes into GitHub issues, PRs, reviews, pipeline fixes, and log triage on OpenShift AI.
 - **Industry:** Media and IT services
 - **Product:** Red Hat OpenShift AI
 - **Use case:** Productivity, automation
