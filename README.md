@@ -141,21 +141,25 @@ Before running the install script, ensure you have:
    | `BUILD_REVIEW_AGENT` | No | Build and push Review agent image from `apps/review-agent` (default `1`) |
    | `BUILD_FIXER_AGENT` | No | Build and push Fixer agent image from `apps/fixer-agent` (default `1`) |
    | `BUILD_RUMMAGER_AGENT` | No | Build and push Rummager agent image from `apps/rummager-agent` (default `1`) |
-   | `DEVELOPER_GIT_CLONE_URL` | No | Target **application** GitHub repo (any app; factory is workload-agnostic) |
-   | `DEVELOPER_GIT_BRANCH` | No | Override target branch |
-   | `DEVELOPER_ISSUE_LABEL` | No | Override issue label filter |
-   | `SCRIBE_GIT_CLONE_URL` | No | Override Scribe target repo (defaults to `DEVELOPER_GIT_CLONE_URL`) |
-   | `SCRIBE_GIT_BRANCH` | No | Override Scribe target branch (defaults to `DEVELOPER_GIT_BRANCH`) |
-   | `REVIEW_GIT_CLONE_URL` | No | Override Review target repo (defaults to `DEVELOPER_GIT_CLONE_URL`) |
-   | `REVIEW_GIT_BRANCH` | No | Override Review PR base branch (defaults to `DEVELOPER_GIT_BRANCH`) |
-   | `FIXER_WATCH_NAMESPACE` | No | Namespace Fixer watches for failed Tekton `PipelineRun`s (default `agentic-demo`) |
+   | `FACTORY_GIT_CLONE_URL` | No | Shared target **application** GitHub repo (ConfigMap `factory-agent-config`) |
+   | `FACTORY_GIT_BRANCH` | No | Shared target branch |
+   | `FACTORY_WATCH_NAMESPACE` | No | Shared namespace for Fixer/Rummager watches (default deploy namespace) |
+   | `LLAMA_STACK_MODEL_ID` | No | Optional model pin for all agents (else first model from Llama Stack) |
+   | `DEVELOPER_GIT_CLONE_URL` | No | Legacy alias → written into `FACTORY_GIT_CLONE_URL` when unset |
+   | `DEVELOPER_GIT_BRANCH` | No | Legacy alias → written into `FACTORY_GIT_BRANCH` when unset |
+   | `DEVELOPER_ISSUE_LABEL` | No | Override Developer issue label filter |
+   | `SCRIBE_GIT_CLONE_URL` | No | Optional Scribe-only repo override (else shared `FACTORY_*`) |
+   | `SCRIBE_GIT_BRANCH` | No | Optional Scribe-only branch override |
+   | `REVIEW_GIT_CLONE_URL` | No | Optional Review-only repo override |
+   | `REVIEW_GIT_BRANCH` | No | Optional Review-only PR base override |
+   | `FIXER_WATCH_NAMESPACE` | No | Optional Fixer-only watch ns (else `FACTORY_WATCH_NAMESPACE`) |
    | `FIXER_PIPELINE_NAME` | No | Tekton `Pipeline` name Fixer reacts to (default `redhat-screensaver-build`) |
    | `FIXER_POLL_INTERVAL_SECONDS` | No | Sleep between Fixer polls (default `120`) |
    | `FIXER_MAX_COMPLETION_AGE_SECONDS` | No | Only consider failures whose `completionTime` is within this window (default `120`, same as poll) |
-   | `RUMMAGER_WATCH_NAMESPACE` | No | Namespace Rummager watches for labeled pods (default `agentic-demo`) |
+   | `RUMMAGER_WATCH_NAMESPACE` | No | Optional Rummager-only watch ns (else `FACTORY_WATCH_NAMESPACE`) |
    | `RUMMAGER_POD_LABEL_NAME` / `RUMMAGER_POD_LABEL_VALUE` | No | Pod selector (default `app` / `redhat-screensaver`) |
-   | `RUMMAGER_GIT_REPOSITORY` | No | Target `owner/repo` for fix PRs (default sample screensaver) |
-   | `RUMMAGER_GIT_BRANCH` | No | PR base / MCP ref (default `test` for sample) |
+   | `RUMMAGER_GIT_REPOSITORY` | No | Optional `owner/repo` override (else derived from `FACTORY_GIT_CLONE_URL`) |
+   | `RUMMAGER_GIT_BRANCH` | No | Optional branch override (else `FACTORY_GIT_BRANCH`) |
 
 3. Deploy the stack:
 
@@ -164,7 +168,7 @@ Before running the install script, ensure you have:
    ./deploy/deploy.sh
    ```
 
-   The deploy script applies the AI gateway (Llama Stack + MCP servers; MCP connectors come from `config.yaml`) with your `GITHUB_PAT` and `VLLM_URL`, provisions the shared requirements PVC, builds and deploys the **spec collector** (unless `BUILD_SPEC_COLLECTOR=0`), builds and deploys the **Scribe** agent (unless `BUILD_SCRIBE_AGENT=0`), builds and deploys the **Developer** agent (unless `BUILD_DEVELOPER_AGENT=0`), builds and deploys the **Review** agent (unless `BUILD_REVIEW_AGENT=0`), builds and deploys the **Fixer** agent (unless `BUILD_FIXER_AGENT=0`), and builds and deploys the **Rummager** agent (unless `BUILD_RUMMAGER_AGENT=0`). Optional agent egress NetworkPolicies live in `deploy/agent-network-policies.yaml` (apply manually; see `docs/known-gaps.md`). Point agents at any GitHub app via `DEVELOPER_GIT_CLONE_URL` (see [Sample / BYO workload](docs/sample-workload.md)); Fixer watches Tekton `PipelineRun`s via `FIXER_WATCH_NAMESPACE` / `FIXER_PIPELINE_NAME`; Rummager watches labeled pods via `RUMMAGER_POD_LABEL_*`.
+   The deploy script applies the AI gateway (Llama Stack + MCP servers; MCP connectors come from `config.yaml`) with your `GITHUB_PAT` and `VLLM_URL`, applies shared `factory-agent-config`, provisions the shared requirements PVC, builds and deploys the **spec collector** (unless `BUILD_SPEC_COLLECTOR=0`), builds and deploys the **Scribe** agent (unless `BUILD_SCRIBE_AGENT=0`), builds and deploys the **Developer** agent (unless `BUILD_DEVELOPER_AGENT=0`), builds and deploys the **Review** agent (unless `BUILD_REVIEW_AGENT=0`), builds and deploys the **Fixer** agent (unless `BUILD_FIXER_AGENT=0`), and builds and deploys the **Rummager** agent (unless `BUILD_RUMMAGER_AGENT=0`). Optional agent egress NetworkPolicies live in `deploy/agent-network-policies.yaml` (apply manually; see `docs/known-gaps.md`). Point agents at any GitHub app via `FACTORY_GIT_CLONE_URL` (or legacy `DEVELOPER_GIT_CLONE_URL`; see [Sample / BYO workload](docs/sample-workload.md)); Fixer watches Tekton `PipelineRun`s via `FIXER_PIPELINE_NAME` (namespace from `FACTORY_WATCH_NAMESPACE`); Rummager watches labeled pods via `RUMMAGER_POD_LABEL_*`.
 
 ### Validating the deployment
 
@@ -186,9 +190,10 @@ Before running the install script, ensure you have:
 3. Point agents at a GitHub application repo and (optionally) deploy that app separately — see [Sample / BYO workload](docs/sample-workload.md). For the sample screensaver:
 
    ```bash
-   # In deploy/.env — same URL for Scribe/Developer/Review
-   # DEVELOPER_GIT_CLONE_URL=https://github.com/earvonen/redhat-screensaver.git
-   # DEVELOPER_GIT_BRANCH=test
+   # In deploy/.env — shared via factory-agent-config
+   # FACTORY_GIT_CLONE_URL=https://github.com/earvonen/redhat-screensaver.git
+   # FACTORY_GIT_BRANCH=test
+   # (or legacy DEVELOPER_GIT_CLONE_URL / DEVELOPER_GIT_BRANCH)
 
    # Deploy UI from the external repo checkout (not this monorepo):
    #   cd /path/to/redhat-screensaver && oc apply -f openshift/ -n agentic-demo
@@ -241,6 +246,7 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 │   └── rummager-agent/            # labeled pod log errors → GitHub issues (RCA)
 ├── deploy/
 │   ├── deploy.sh                  # Deploy full stack (requires GITHUB_PAT, VLLM_URL)
+│   ├── factory-agent-config.yaml  # Shared agent settings (repo, branch, namespace, Llama Stack URL)
 │   ├── agent-network-policies.yaml # Optional agent egress (apply manually)
 │   ├── requirements-pvc.yaml      # Shared PVC for spec-collector + Scribe
 │   └── env.example                # Copy to deploy/.env (gitignored)

@@ -1,3 +1,4 @@
+# Shared settings: deploy/factory-agent-config.yaml
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -9,12 +10,9 @@ metadata:
   name: scribe-agent-config
 data:
   SCRIBE_WATCH_DIRECTORY: "/app/specs"
-  SCRIBE_GIT_CLONE_URL: "https://github.com/earvonen/redhat-screensaver.git"
-  SCRIBE_GIT_BRANCH: "test"
   SCRIBE_POLL_INTERVAL_SECONDS: "30"
   SCRIBE_STATE_FILE: "/app/specs/.scribe/state.json"
   SCRIBE_WORKSPACE_ROOT: "/app/specs/.scribe/workspaces"
-  LLAMA_STACK_BASE_URL: "http://llamastack-service:8321"
   SCRIBE_TOOL_GROUP_IDS: "mcp-github"
   SCRIBE_AGENT_IMPLEMENTATION_LABEL: "agent"
   # SCRIBE_MCP_CREATE_ISSUE_TOOL: "issue_write"
@@ -58,6 +56,8 @@ spec:
               drop:
                 - ALL
           envFrom:
+            - configMapRef:
+                name: factory-agent-config
             - configMapRef:
                 name: scribe-agent-config
           env:

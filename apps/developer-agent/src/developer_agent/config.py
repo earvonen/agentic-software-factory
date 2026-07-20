@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic import Field, field_validator
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -27,12 +27,12 @@ class Settings(BaseSettings):
     git_clone_url: str = Field(
         ...,
         description="HTTPS or SSH URL used to derive GitHub owner/repo (not fetched directly by the agent)",
-        validation_alias="DEVELOPER_GIT_CLONE_URL",
+        validation_alias=AliasChoices("DEVELOPER_GIT_CLONE_URL", "FACTORY_GIT_CLONE_URL"),
     )
     git_branch: str = Field(
         ...,
         description="Source branch to check out; pull requests target this same branch",
-        validation_alias="DEVELOPER_GIT_BRANCH",
+        validation_alias=AliasChoices("DEVELOPER_GIT_BRANCH", "FACTORY_GIT_BRANCH"),
     )
     issue_label: str = Field(
         ...,

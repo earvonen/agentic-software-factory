@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic import Field, field_validator
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     kubernetes_namespace: str = Field(
         ...,
         description="Namespace to watch for Tekton PipelineRuns (via Kubernetes MCP)",
-        validation_alias="FIXER_WATCH_NAMESPACE",
+        validation_alias=AliasChoices("FIXER_WATCH_NAMESPACE", "FACTORY_WATCH_NAMESPACE"),
     )
     pipeline_name: str = Field(
         ...,

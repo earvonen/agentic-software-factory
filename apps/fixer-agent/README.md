@@ -41,7 +41,7 @@ can research the code and publish its own pull request.
 
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
-| `FIXER_WATCH_NAMESPACE` | **Yes** | — | Namespace to list `PipelineRun`s from (via Kubernetes MCP). |
+| `FIXER_WATCH_NAMESPACE` / `FACTORY_WATCH_NAMESPACE` | **Yes** | — | Namespace to list `PipelineRun`s from (via Kubernetes MCP). On OpenShift, prefer shared `factory-agent-config`. |
 | `FIXER_PIPELINE_NAME` | **Yes** | — | Only process runs whose `spec.pipelineRef.name` matches. |
 | `FIXER_PIPELINE_NAMESPACE` | No | — | If set, the resolved Pipeline namespace must also match. |
 | `LLAMA_STACK_BASE_URL` | **Yes** | — | Gateway URL (sole external network dependency). |

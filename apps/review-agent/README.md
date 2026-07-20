@@ -16,14 +16,14 @@ The agent has **no direct network access to GitHub** — only to **Llama Stack**
 ## Prerequisites
 
 - **Llama Stack** gateway with GitHub MCP connector.
-- `REVIEW_GIT_CLONE_URL` / `REVIEW_GIT_BRANCH` matching Developer/Scribe target repo and PR base.
+- `REVIEW_GIT_CLONE_URL` / `REVIEW_GIT_BRANCH` (or shared `FACTORY_GIT_*`) matching the target repo and PR base.
 
 ## Configuration
 
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
-| `REVIEW_GIT_CLONE_URL` | **Yes** | — | URL to derive `owner/repo` (not fetched by the agent). |
-| `REVIEW_GIT_BRANCH` | **Yes** | — | Base branch PRs must target. |
+| `REVIEW_GIT_CLONE_URL` / `FACTORY_GIT_CLONE_URL` | **Yes** | — | URL to derive `owner/repo` (not fetched by the agent). On OpenShift, prefer shared `factory-agent-config`. |
+| `REVIEW_GIT_BRANCH` / `FACTORY_GIT_BRANCH` | **Yes** | — | Base branch open PRs must target. |
 | `LLAMA_STACK_BASE_URL` | **Yes** | — | Gateway URL (sole external network dependency). |
 | `REVIEW_TOOL_GROUP_IDS` | **Yes** | — | GitHub MCP connector aliases. |
 | `REVIEW_MERGE_METHOD` | No | `merge` | `merge` \| `squash` \| `rebase`. |

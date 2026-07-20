@@ -1,4 +1,4 @@
-# Example OpenShift manifests. Adjust namespaces, image, and secrets for your cluster.
+# Shared settings: deploy/factory-agent-config.yaml
 #
 # GitHub auth for listing/merging PRs is configured on the GitHub MCP server wired to Llama Stack, not on this pod.
 apiVersion: v1
@@ -11,13 +11,9 @@ kind: ConfigMap
 metadata:
   name: review-agent-config
 data:
-  # Repository and base branch for PRs to watch (must match PR base ref)
-  REVIEW_GIT_CLONE_URL: "https://github.com/earvonen/redhat-screensaver.git"
-  REVIEW_GIT_BRANCH: "test"
   REVIEW_POLL_INTERVAL_SECONDS: "60"
   REVIEW_STATE_FILE: "/var/lib/review-agent/state.json"
   REVIEW_WORKSPACE_ROOT: "/var/lib/review-agent/workspaces"
-  LLAMA_STACK_BASE_URL: "http://llamastack-service:8321"
   REVIEW_TOOL_GROUP_IDS: "mcp-github"
   # merge | squash | rebase
   REVIEW_MERGE_METHOD: "merge"
@@ -48,6 +44,8 @@ spec:
               drop:
                 - ALL
           envFrom:
+            - configMapRef:
+                name: factory-agent-config
             - configMapRef:
                 name: review-agent-config
           env:

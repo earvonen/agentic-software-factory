@@ -8,7 +8,7 @@ The model implements tasks in a **local workspace** (staging directory) and uses
 
 1. Every **`DEVELOPER_POLL_INTERVAL_SECONDS`**, uses **`POST /v1/responses`** with MCP tool **`DEVELOPER_MCP_LIST_ISSUES_TOOL`** (default `list_issues`).
 2. **Skips** issues already in **`DEVELOPER_STATE_FILE`** under `processed_issues`.
-3. Prepares an **empty workspace** per issue; **`DEVELOPER_GIT_CLONE_URL`** is used only to resolve `owner/repo`.
+3. Prepares an **empty workspace** per issue; **`DEVELOPER_GIT_CLONE_URL`** or shared **`FACTORY_GIT_CLONE_URL`** is used only to resolve `owner/repo`.
 4. Runs a **Llama Stack Responses API** coding loop (GitHub MCP server-side + local workspace tools).
 5. Extracts a PR URL from the model summary when present; optional **Responses API** fallback via **`DEVELOPER_MCP_CREATE_PULL_REQUEST_TOOL`** if none.
 
@@ -40,8 +40,8 @@ developer-agent
 
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
-| `DEVELOPER_GIT_CLONE_URL` | **Yes** | — | URL to derive `owner/repo` (not fetched by the agent). |
-| `DEVELOPER_GIT_BRANCH` | **Yes** | — | Target branch / **PR base**. |
+| `DEVELOPER_GIT_CLONE_URL` / `FACTORY_GIT_CLONE_URL` | **Yes** | — | URL to derive `owner/repo` (not fetched by the agent). On OpenShift, prefer shared `factory-agent-config`. |
+| `DEVELOPER_GIT_BRANCH` / `FACTORY_GIT_BRANCH` | **Yes** | — | Target branch / **PR base**. |
 | `DEVELOPER_ISSUE_LABEL` | **Yes** | — | Label filter for list-issues MCP. |
 | `LLAMA_STACK_BASE_URL` | **Yes** | — | Llama Stack HTTP base URL (sole external dependency). |
 | `DEVELOPER_TOOL_GROUP_IDS` | **Yes** | — | Comma-separated GitHub MCP connector aliases. |

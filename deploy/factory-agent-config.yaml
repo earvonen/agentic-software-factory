@@ -1,0 +1,15 @@
+# Shared settings for all factory agents (Scribe, Developer, Review, Fixer, Rummager).
+# Agent-specific knobs stay in each app's *-agent-config ConfigMap.
+#
+# Override via deploy/.env (see deploy/env.example); deploy/deploy.sh patches this map.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: factory-agent-config
+data:
+  LLAMA_STACK_BASE_URL: "http://llamastack-service:8321"
+  # Optional: pin a model id; if unset, agents use the first model from Llama Stack.
+  # LLAMA_STACK_MODEL_ID: "vllm/MiniMax-M2.7"
+  FACTORY_GIT_CLONE_URL: "https://github.com/earvonen/redhat-screensaver.git"
+  FACTORY_GIT_BRANCH: "test"
+  FACTORY_WATCH_NAMESPACE: "agentic-demo"

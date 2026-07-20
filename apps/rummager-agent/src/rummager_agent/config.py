@@ -28,7 +28,11 @@ class Settings(BaseSettings):
     kubernetes_namespace: str = Field(
         ...,
         description="Namespace where labeled Pods are listed and logs are read (via Kubernetes MCP)",
-        validation_alias=AliasChoices("RUMMAGER_KUBERNETES_NAMESPACE", "RUMMAGER_WATCH_NAMESPACE"),
+        validation_alias=AliasChoices(
+            "RUMMAGER_KUBERNETES_NAMESPACE",
+            "RUMMAGER_WATCH_NAMESPACE",
+            "FACTORY_WATCH_NAMESPACE",
+        ),
     )
     pod_label_name: str = Field(
         ...,
@@ -48,14 +52,14 @@ class Settings(BaseSettings):
     )
     git_clone_url: str | None = Field(
         None,
-        validation_alias="RUMMAGER_GIT_CLONE_URL",
+        validation_alias=AliasChoices("RUMMAGER_GIT_CLONE_URL", "FACTORY_GIT_CLONE_URL"),
         description="Optional URL used only to derive owner/repo when RUMMAGER_GIT_REPOSITORY is unset. "
         "Rummager never clones.",
     )
     git_branch: str = Field(
         ...,
         description="Branch/ref for GitHub MCP reads when citing code in the issue",
-        validation_alias="RUMMAGER_GIT_BRANCH",
+        validation_alias=AliasChoices("RUMMAGER_GIT_BRANCH", "FACTORY_GIT_BRANCH"),
     )
 
     poll_interval_seconds: int = Field(120, validation_alias="RUMMAGER_POLL_INTERVAL_SECONDS")
@@ -153,7 +157,8 @@ class Settings(BaseSettings):
     def _require_git_identity(self) -> Settings:
         if not (self.git_repository or "").strip() and not (self.git_clone_url or "").strip():
             raise ValueError(
-                "Set RUMMAGER_GIT_REPOSITORY (owner/repo) and/or RUMMAGER_GIT_CLONE_URL (at least one)"
+                "Set RUMMAGER_GIT_REPOSITORY (owner/repo) and/or "
+                "RUMMAGER_GIT_CLONE_URL / FACTORY_GIT_CLONE_URL (at least one)"
             )
         return self
 

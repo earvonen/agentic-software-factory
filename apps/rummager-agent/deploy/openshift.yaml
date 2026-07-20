@@ -1,8 +1,6 @@
-# Example OpenShift manifests. Adjust namespaces, image, and secrets for your cluster.
+# Shared settings: deploy/factory-agent-config.yaml
 #
-# GitHub auth for publishing PRs is configured on the GitHub MCP server wired to Llama Stack, not
-# on this pod. Pod list/log visibility is configured on the Kubernetes MCP server (openshift
-# connector) — this ServiceAccount needs no pods/log RBAC.
+# GitHub auth is on the GitHub MCP server; pod logs via Kubernetes MCP — no pods/log RBAC on this SA.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -13,17 +11,14 @@ kind: ConfigMap
 metadata:
   name: rummager-agent-config
 data:
-  RUMMAGER_KUBERNETES_NAMESPACE: "agentic-demo"
+  # Watch namespace / git repo+branch default from factory-agent-config (FACTORY_*)
   RUMMAGER_POD_LABEL_NAME: "app"
   RUMMAGER_POD_LABEL_VALUE: "redhat-screensaver"
-  RUMMAGER_GIT_REPOSITORY: "earvonen/redhat-screensaver"
-  RUMMAGER_GIT_BRANCH: "test"
   RUMMAGER_POLL_INTERVAL_SECONDS: "120"
   # Prefer aligning with poll interval (best-effort; pods_log may ignore unknown sinceSeconds)
   RUMMAGER_LOG_MAX_AGE_SECONDS: "120"
   RUMMAGER_STATE_FILE: "/var/lib/rummager-agent/state.json"
   RUMMAGER_WORKSPACE_ROOT: "/var/lib/rummager-agent/workspaces"
-  LLAMA_STACK_BASE_URL: "http://llamastack-service:8321"
   RUMMAGER_TOOL_GROUP_IDS: "mcp-github,mcp-openshift"
   # RUMMAGER_DRY_RUN_NO_PR: "true"   # analyze only; do not create issues
 ---
@@ -52,6 +47,8 @@ spec:
               drop:
                 - ALL
           envFrom:
+            - configMapRef:
+                name: factory-agent-config
             - configMapRef:
                 name: rummager-agent-config
           env:

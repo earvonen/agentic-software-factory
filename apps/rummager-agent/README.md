@@ -22,17 +22,17 @@ There is **no** Kubernetes Python client and **no** git clone — only an empty 
 
 - Llama Stack with **mcp-github** and **mcp-openshift** connectors.
 - Target app pods labeled as configured (sample: `app=redhat-screensaver` in `agentic-demo`).
-- `RUMMAGER_GIT_REPOSITORY` (`owner/repo`) and `RUMMAGER_GIT_BRANCH` for MCP code refs.
+- `RUMMAGER_GIT_REPOSITORY` (`owner/repo`) or `FACTORY_GIT_CLONE_URL`, plus `RUMMAGER_GIT_BRANCH` / `FACTORY_GIT_BRANCH` for MCP code refs.
 
 ## Configuration
 
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
-| `RUMMAGER_KUBERNETES_NAMESPACE` / `RUMMAGER_WATCH_NAMESPACE` | **Yes** | — | Namespace to list pods from. |
+| `RUMMAGER_KUBERNETES_NAMESPACE` / `RUMMAGER_WATCH_NAMESPACE` / `FACTORY_WATCH_NAMESPACE` | **Yes** | — | Namespace to list pods from. On OpenShift, prefer shared `factory-agent-config`. |
 | `RUMMAGER_POD_LABEL_NAME` | **Yes** | — | Label key (e.g. `app`). |
 | `RUMMAGER_POD_LABEL_VALUE` | **Yes** | — | Label value (e.g. `redhat-screensaver`). |
-| `RUMMAGER_GIT_REPOSITORY` | **Yes*** | — | `owner/repo` (*or derive from `RUMMAGER_GIT_CLONE_URL`). |
-| `RUMMAGER_GIT_BRANCH` | **Yes** | — | GitHub MCP ref for code citation. |
+| `RUMMAGER_GIT_REPOSITORY` | **Yes*** | — | `owner/repo` (*or derive from `RUMMAGER_GIT_CLONE_URL` / `FACTORY_GIT_CLONE_URL`). |
+| `RUMMAGER_GIT_BRANCH` / `FACTORY_GIT_BRANCH` | **Yes** | — | GitHub MCP ref for code citation. |
 | `RUMMAGER_POLL_INTERVAL_SECONDS` | No | `120` | Sleep between polls. |
 | `RUMMAGER_LOG_MAX_AGE_SECONDS` | No | `120` | Preferred log window (aligned with poll; best-effort via MCP). |
 | `RUMMAGER_ERROR_LOG_SUBSTRINGS` | No | `ERROR,FATAL,…` | Case-insensitive triggers. |

@@ -5,8 +5,11 @@
 #   GITHUB_PAT   Raw GitHub PAT for github-mcp (no "Bearer " prefix)
 #   VLLM_URL     OpenAI-compatible vLLM base URL, must end with /v1
 #
-# Deploys: AI gateway, shared requirements PVC, spec collector, scribe, developer,
-# review, fixer, and rummager agents. Enabled image builds run in parallel.
+# Deploys: AI gateway, shared factory-agent-config, requirements PVC, spec collector,
+# scribe, developer, review, fixer, and rummager agents. Enabled image builds run in parallel.
+#
+# Shared knobs (repo/branch, Llama Stack URL, watch namespace) → factory-agent-config.
+# Agent-only knobs stay in each *-agent-config ConfigMap.
 #
 # Usage:
 #   cp deploy/env.example deploy/.env   # edit values
@@ -131,6 +134,85 @@ apply_shared_storage() {
   oc apply -f "${ROOT}/deploy/requirements-pvc.yaml" -n "${namespace}"
 }
 
+# Patch ConfigMap data keys in a multi-doc YAML: replace existing keys; insert missing ones after `data:`.
+# Args: src dest, then KEY=VALUE pairs (empty values are skipped).
+_patch_configmap_data() {
+  local src="$1"
+  local dest="$2"
+  shift 2
+  python3 - "${src}" "${dest}" "$@" <<'PY'
+import sys
+from pathlib import Path
+
+src, dest = Path(sys.argv[1]), Path(sys.argv[2])
+updates: dict[str, str] = {}
+for arg in sys.argv[3:]:
+    if "=" not in arg:
+        continue
+    key, value = arg.split("=", 1)
+    if value:
+        updates[key] = value
+text = src.read_text().splitlines()
+out: list[str] = []
+seen: set[str] = set()
+in_data = False
+for line in text:
+    stripped = line.strip()
+    if stripped == "data:":
+        in_data = True
+        out.append(line)
+        continue
+    if in_data and line and not line[0].isspace() and not line.startswith("#"):
+        in_data = False
+    replaced = False
+    if in_data:
+        for key, value in updates.items():
+            if stripped.startswith(f"{key}:"):
+                out.append(f'  {key}: "{value}"')
+                seen.add(key)
+                replaced = True
+                break
+    if not replaced:
+        out.append(line)
+missing = [k for k in updates if k not in seen]
+if missing:
+    inserted: list[str] = []
+    for line in out:
+        inserted.append(line)
+        if line.strip() == "data:":
+            for key in missing:
+                inserted.append(f'  {key}: "{updates[key]}"')
+            missing = []
+    out = inserted
+dest.write_text("\n".join(out) + "\n")
+PY
+}
+
+apply_factory_agent_config() {
+  local namespace="$1"
+  local manifest="${ROOT}/deploy/factory-agent-config.yaml"
+  local tmp
+  tmp="$(mktemp)"
+
+  local clone_url="${FACTORY_GIT_CLONE_URL:-${DEVELOPER_GIT_CLONE_URL:-}}"
+  local branch="${FACTORY_GIT_BRANCH:-${DEVELOPER_GIT_BRANCH:-}}"
+  local watch_ns="${FACTORY_WATCH_NAMESPACE:-${OPENSHIFT_NAMESPACE:-${namespace}}}"
+  local model_id="${LLAMA_STACK_MODEL_ID:-}"
+  local llama_url="${LLAMA_STACK_BASE_URL:-}"
+
+  _patch_configmap_data "${manifest}" "${tmp}" \
+    "FACTORY_GIT_CLONE_URL=${clone_url}" \
+    "FACTORY_GIT_BRANCH=${branch}" \
+    "FACTORY_WATCH_NAMESPACE=${watch_ns}" \
+    "LLAMA_STACK_MODEL_ID=${model_id}" \
+    "LLAMA_STACK_BASE_URL=${llama_url}"
+
+  echo "==> Applying shared factory-agent-config" >&2
+  # Server-side apply so ConfigMap data is fully replaced (drops stale keys from older deploys).
+  oc apply --server-side --force-conflicts -f "${tmp}" -n "${namespace}"
+  rm -f "${tmp}"
+}
+
 build_spec_collector_image() {
   local namespace="$1"
   local app_dir="${ROOT}/apps/spec-collector"
@@ -168,31 +250,14 @@ apply_scribe_agent() {
   local tmp
   tmp="$(mktemp)"
 
-  python3 - "${manifest}" "${tmp}" \
-    "${SCRIBE_GIT_CLONE_URL:-${DEVELOPER_GIT_CLONE_URL:-}}" \
-    "${SCRIBE_GIT_BRANCH:-${DEVELOPER_GIT_BRANCH:-}}" \
-    "${SCRIBE_AGENT_IMPLEMENTATION_LABEL:-}" <<'PY'
-import sys
-from pathlib import Path
-
-src, dest = Path(sys.argv[1]), Path(sys.argv[2])
-clone_url, branch, label = sys.argv[3:6]
-text = src.read_text().splitlines()
-out = []
-for line in text:
-    if clone_url and "SCRIBE_GIT_CLONE_URL:" in line:
-        out.append(f'  SCRIBE_GIT_CLONE_URL: "{clone_url}"')
-    elif branch and "SCRIBE_GIT_BRANCH:" in line:
-        out.append(f'  SCRIBE_GIT_BRANCH: "{branch}"')
-    elif label and "SCRIBE_AGENT_IMPLEMENTATION_LABEL:" in line:
-        out.append(f'  SCRIBE_AGENT_IMPLEMENTATION_LABEL: "{label}"')
-    else:
-        out.append(line)
-dest.write_text("\n".join(out) + "\n")
-PY
+  # Shared repo/branch come from factory-agent-config; optional SCRIBE_* override this pod only.
+  _patch_configmap_data "${manifest}" "${tmp}" \
+    "SCRIBE_AGENT_IMPLEMENTATION_LABEL=${SCRIBE_AGENT_IMPLEMENTATION_LABEL:-}" \
+    "SCRIBE_GIT_CLONE_URL=${SCRIBE_GIT_CLONE_URL:-}" \
+    "SCRIBE_GIT_BRANCH=${SCRIBE_GIT_BRANCH:-}"
 
   echo "==> Applying Scribe agent manifests" >&2
-  oc apply -f "${tmp}" -n "${namespace}"
+  oc apply --server-side --force-conflicts -f "${tmp}" -n "${namespace}"
   rm -f "${tmp}"
 }
 
@@ -223,31 +288,12 @@ apply_developer_agent() {
   local tmp
   tmp="$(mktemp)"
 
-  python3 - "${manifest}" "${tmp}" \
-    "${DEVELOPER_GIT_CLONE_URL:-}" \
-    "${DEVELOPER_GIT_BRANCH:-}" \
-    "${DEVELOPER_ISSUE_LABEL:-}" <<'PY'
-import sys
-from pathlib import Path
-
-src, dest = Path(sys.argv[1]), Path(sys.argv[2])
-clone_url, branch, label = sys.argv[3:6]
-text = src.read_text().splitlines()
-out = []
-for line in text:
-    if clone_url and "DEVELOPER_GIT_CLONE_URL:" in line:
-        out.append(f'  DEVELOPER_GIT_CLONE_URL: "{clone_url}"')
-    elif branch and "DEVELOPER_GIT_BRANCH:" in line:
-        out.append(f'  DEVELOPER_GIT_BRANCH: "{branch}"')
-    elif label and "DEVELOPER_ISSUE_LABEL:" in line:
-        out.append(f'  DEVELOPER_ISSUE_LABEL: "{label}"')
-    else:
-        out.append(line)
-dest.write_text("\n".join(out) + "\n")
-PY
+  # DEVELOPER_GIT_* feed factory-agent-config; only issue label stays here by default.
+  _patch_configmap_data "${manifest}" "${tmp}" \
+    "DEVELOPER_ISSUE_LABEL=${DEVELOPER_ISSUE_LABEL:-}"
 
   echo "==> Applying Developer agent manifests" >&2
-  oc apply -f "${tmp}" -n "${namespace}"
+  oc apply --server-side --force-conflicts -f "${tmp}" -n "${namespace}"
   rm -f "${tmp}"
 }
 
@@ -278,28 +324,14 @@ apply_review_agent() {
   local tmp
   tmp="$(mktemp)"
 
-  python3 - "${manifest}" "${tmp}" \
-    "${REVIEW_GIT_CLONE_URL:-${DEVELOPER_GIT_CLONE_URL:-}}" \
-    "${REVIEW_GIT_BRANCH:-${DEVELOPER_GIT_BRANCH:-}}" <<'PY'
-import sys
-from pathlib import Path
-
-src, dest = Path(sys.argv[1]), Path(sys.argv[2])
-clone_url, branch = sys.argv[3:5]
-text = src.read_text().splitlines()
-out = []
-for line in text:
-    if clone_url and "REVIEW_GIT_CLONE_URL:" in line:
-        out.append(f'  REVIEW_GIT_CLONE_URL: "{clone_url}"')
-    elif branch and "REVIEW_GIT_BRANCH:" in line:
-        out.append(f'  REVIEW_GIT_BRANCH: "{branch}"')
-    else:
-        out.append(line)
-dest.write_text("\n".join(out) + "\n")
-PY
+  # Shared repo/branch from factory-agent-config; optional REVIEW_* override this pod only.
+  _patch_configmap_data "${manifest}" "${tmp}" \
+    "REVIEW_GIT_CLONE_URL=${REVIEW_GIT_CLONE_URL:-}" \
+    "REVIEW_GIT_BRANCH=${REVIEW_GIT_BRANCH:-}" \
+    "REVIEW_MERGE_METHOD=${REVIEW_MERGE_METHOD:-}"
 
   echo "==> Applying Review agent manifests" >&2
-  oc apply -f "${tmp}" -n "${namespace}"
+  oc apply --server-side --force-conflicts -f "${tmp}" -n "${namespace}"
   rm -f "${tmp}"
 }
 
@@ -330,28 +362,15 @@ apply_fixer_agent() {
   local tmp
   tmp="$(mktemp)"
 
-  python3 - "${manifest}" "${tmp}" \
-    "${FIXER_WATCH_NAMESPACE:-}" \
-    "${FIXER_PIPELINE_NAME:-}" <<'PY'
-import sys
-from pathlib import Path
-
-src, dest = Path(sys.argv[1]), Path(sys.argv[2])
-watch_ns, pipeline_name = sys.argv[3:5]
-text = src.read_text().splitlines()
-out = []
-for line in text:
-    if watch_ns and "FIXER_WATCH_NAMESPACE:" in line:
-        out.append(f'  FIXER_WATCH_NAMESPACE: "{watch_ns}"')
-    elif pipeline_name and "FIXER_PIPELINE_NAME:" in line:
-        out.append(f'  FIXER_PIPELINE_NAME: "{pipeline_name}"')
-    else:
-        out.append(line)
-dest.write_text("\n".join(out) + "\n")
-PY
+  # Watch namespace defaults to FACTORY_WATCH_NAMESPACE; FIXER_WATCH_NAMESPACE overrides this pod.
+  _patch_configmap_data "${manifest}" "${tmp}" \
+    "FIXER_PIPELINE_NAME=${FIXER_PIPELINE_NAME:-}" \
+    "FIXER_WATCH_NAMESPACE=${FIXER_WATCH_NAMESPACE:-}" \
+    "FIXER_POLL_INTERVAL_SECONDS=${FIXER_POLL_INTERVAL_SECONDS:-}" \
+    "FIXER_MAX_COMPLETION_AGE_SECONDS=${FIXER_MAX_COMPLETION_AGE_SECONDS:-}"
 
   echo "==> Applying Fixer agent manifests" >&2
-  oc apply -f "${tmp}" -n "${namespace}"
+  oc apply --server-side --force-conflicts -f "${tmp}" -n "${namespace}"
   rm -f "${tmp}"
 }
 
@@ -382,34 +401,21 @@ apply_rummager_agent() {
   local tmp
   tmp="$(mktemp)"
 
-  python3 - "${manifest}" "${tmp}" \
-    "${RUMMAGER_WATCH_NAMESPACE:-${RUMMAGER_KUBERNETES_NAMESPACE:-}}" \
-    "${RUMMAGER_POD_LABEL_VALUE:-}" \
-    "${RUMMAGER_GIT_REPOSITORY:-}" \
-    "${RUMMAGER_GIT_BRANCH:-}" <<'PY'
-import sys
-from pathlib import Path
+  local rummager_watch="${RUMMAGER_WATCH_NAMESPACE:-${RUMMAGER_KUBERNETES_NAMESPACE:-}}"
 
-src, dest = Path(sys.argv[1]), Path(sys.argv[2])
-watch_ns, label_value, git_repo, git_branch = sys.argv[3:7]
-text = src.read_text().splitlines()
-out = []
-for line in text:
-    if watch_ns and ("RUMMAGER_KUBERNETES_NAMESPACE:" in line or "RUMMAGER_WATCH_NAMESPACE:" in line):
-        out.append(f'  RUMMAGER_KUBERNETES_NAMESPACE: "{watch_ns}"')
-    elif label_value and "RUMMAGER_POD_LABEL_VALUE:" in line:
-        out.append(f'  RUMMAGER_POD_LABEL_VALUE: "{label_value}"')
-    elif git_repo and "RUMMAGER_GIT_REPOSITORY:" in line:
-        out.append(f'  RUMMAGER_GIT_REPOSITORY: "{git_repo}"')
-    elif git_branch and "RUMMAGER_GIT_BRANCH:" in line:
-        out.append(f'  RUMMAGER_GIT_BRANCH: "{git_branch}"')
-    else:
-        out.append(line)
-dest.write_text("\n".join(out) + "\n")
-PY
+  # Shared repo/branch/namespace from factory-agent-config; agent keys override when set.
+  _patch_configmap_data "${manifest}" "${tmp}" \
+    "RUMMAGER_POD_LABEL_NAME=${RUMMAGER_POD_LABEL_NAME:-}" \
+    "RUMMAGER_POD_LABEL_VALUE=${RUMMAGER_POD_LABEL_VALUE:-}" \
+    "RUMMAGER_KUBERNETES_NAMESPACE=${rummager_watch}" \
+    "RUMMAGER_GIT_REPOSITORY=${RUMMAGER_GIT_REPOSITORY:-}" \
+    "RUMMAGER_GIT_CLONE_URL=${RUMMAGER_GIT_CLONE_URL:-}" \
+    "RUMMAGER_GIT_BRANCH=${RUMMAGER_GIT_BRANCH:-}" \
+    "RUMMAGER_POLL_INTERVAL_SECONDS=${RUMMAGER_POLL_INTERVAL_SECONDS:-}" \
+    "RUMMAGER_LOG_MAX_AGE_SECONDS=${RUMMAGER_LOG_MAX_AGE_SECONDS:-}"
 
   echo "==> Applying Rummager agent manifests" >&2
-  oc apply -f "${tmp}" -n "${namespace}"
+  oc apply --server-side --force-conflicts -f "${tmp}" -n "${namespace}"
   rm -f "${tmp}"
 }
 
@@ -464,6 +470,7 @@ trap 'rm -rf "${OVERLAY_DIR}" "${BUILD_LOG_DIR}"' EXIT
 apply_gateway_overlay "${OVERLAY_DIR}" "${NAMESPACE}"
 
 apply_shared_storage "${NAMESPACE}"
+apply_factory_agent_config "${NAMESPACE}"
 
 echo "==> Restarting Llama Stack to pick up ConfigMap env (VLLM_URL, MCP URLs)" >&2
 oc rollout restart deployment/llamastack -n "${NAMESPACE}" >/dev/null 2>&1 || true
@@ -526,6 +533,11 @@ apply_developer_agent "${NAMESPACE}"
 apply_review_agent "${NAMESPACE}"
 apply_fixer_agent "${NAMESPACE}"
 apply_rummager_agent "${NAMESPACE}"
+
+echo "==> Restarting agents to pick up factory-agent-config / agent ConfigMaps" >&2
+for dep in scribe-agent developer-agent review-agent fixer-agent rummager-agent; do
+  oc rollout restart "deployment/${dep}" -n "${NAMESPACE}" >/dev/null 2>&1 || true
+done
 
 echo "==> Deployment complete. Resources in ${NAMESPACE}:" >&2
 oc get deploy,pods,svc,route -n "${NAMESPACE}" 2>/dev/null || true

@@ -16,15 +16,15 @@ Scribe is the **only** factory agent with direct filesystem access to the shared
 
 - **Llama Stack** gateway with GitHub MCP connector.
 - **Shared PVC** `factory-requirements` at `/app/specs`.
-- `SCRIBE_GIT_CLONE_URL` / `SCRIBE_GIT_BRANCH` to identify target repo (should match Developer).
+- `SCRIBE_GIT_CLONE_URL` / `SCRIBE_GIT_BRANCH` (or shared `FACTORY_GIT_*`) to identify target repo.
 
 ## Configuration
 
 | Variable | Required | Default | Meaning |
 |----------|----------|---------|---------|
 | `SCRIBE_WATCH_DIRECTORY` | **Yes** | — | Directory to scan (`/app/specs` on cluster). |
-| `SCRIBE_GIT_CLONE_URL` | **Yes** | — | URL to derive `owner/repo` (not fetched by the agent). |
-| `SCRIBE_GIT_BRANCH` | **Yes** | — | Default branch for GitHub MCP context. |
+| `SCRIBE_GIT_CLONE_URL` / `FACTORY_GIT_CLONE_URL` | **Yes** | — | URL to derive `owner/repo` (not fetched by the agent). On OpenShift, prefer shared `factory-agent-config`. |
+| `SCRIBE_GIT_BRANCH` / `FACTORY_GIT_BRANCH` | **Yes** | — | Default branch for GitHub MCP context. |
 | `LLAMA_STACK_BASE_URL` | **Yes** | — | Gateway URL (sole external network dependency). |
 | `SCRIBE_TOOL_GROUP_IDS` | **Yes** | — | GitHub MCP connector aliases. |
 | `SCRIBE_AGENT_IMPLEMENTATION_LABEL` | No | `agent` | Label for Developer-assigned work. |
