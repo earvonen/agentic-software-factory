@@ -153,6 +153,7 @@ Before running the install script, ensure you have:
    | `BUILD_REVIEW_AGENT` | No | Build and push Review agent image from `apps/review-agent` (default `1`) |
    | `BUILD_FIXER_AGENT` | No | Build and push Fixer agent image from `apps/fixer-agent` (default `1`) |
    | `BUILD_RUMMAGER_AGENT` | No | Build and push Rummager agent image from `apps/rummager-agent` (default `1`) |
+   | `WORKLOAD_NAMESPACE` | No | If the demo app / Tekton pipelines live in another namespace, grant `kubernetes-mcp` read RBAC there (namespace must exist). Also defaults `FACTORY_WATCH_NAMESPACE` when unset |
    | `FACTORY_GIT_CLONE_URL` | No | Shared target **application** GitHub repo (ConfigMap `factory-agent-config`) |
    | `FACTORY_GIT_BRANCH` | No | Shared target branch |
    | `FACTORY_WATCH_NAMESPACE` | No | Shared namespace for Fixer/Rummager watches (default deploy namespace) |

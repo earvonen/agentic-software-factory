@@ -11,6 +11,10 @@
 # Shared knobs (repo/branch, Llama Stack URL, watch namespace) → factory-agent-config.
 # Agent-only knobs stay in each *-agent-config ConfigMap.
 #
+# Optional: WORKLOAD_NAMESPACE — if the sample app / Tekton pipelines run outside the
+# factory namespace, deploy grants the kubernetes-mcp ServiceAccount read access there
+# (Role + RoleBinding). Defaults FACTORY_WATCH_NAMESPACE to the same value when unset.
+#
 # Usage:
 #   cp deploy/env.example deploy/.env   # edit values
 #   ./deploy/deploy.sh
@@ -126,6 +130,49 @@ apply_gateway_overlay() {
   oc kustomize "${overlay_dir}" \
     | sed "s/^\([[:space:]]*fsGroup:\) [0-9][0-9]*/\1 ${fsgroup}/" \
     | oc apply -f -
+}
+
+# Grant factory kubernetes-mcp SA read access in a workload namespace (demo app / Tekton).
+# No-op when workload_ns is empty or equals the factory namespace (already covered by gateway Role).
+apply_kubernetes_mcp_workload_rbac() {
+  local factory_ns="$1"
+  local workload_ns="$2"
+
+  if [[ -z "${workload_ns}" || "${workload_ns}" == "${factory_ns}" ]]; then
+    return 0
+  fi
+
+  if ! oc get namespace "${workload_ns}" >/dev/null 2>&1; then
+    echo "error: WORKLOAD_NAMESPACE=${workload_ns} does not exist; create it (and deploy the app) first" >&2
+    exit 1
+  fi
+
+  echo "==> Granting kubernetes-mcp (SA ${factory_ns}/kubernetes-mcp) read access in ${workload_ns}" >&2
+  oc apply -f - <<EOF
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kubernetes-mcp-namespace-reader
+  namespace: ${workload_ns}
+rules:
+  - apiGroups: ["", "apps", "batch", "networking.k8s.io", "rbac.authorization.k8s.io", "route.openshift.io", "tekton.dev"]
+    resources: ["*"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kubernetes-mcp-namespace-reader
+  namespace: ${workload_ns}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kubernetes-mcp-namespace-reader
+subjects:
+  - kind: ServiceAccount
+    name: kubernetes-mcp
+    namespace: ${factory_ns}
+EOF
 }
 
 apply_shared_storage() {
@@ -454,6 +501,18 @@ BUILD_REVIEW_AGENT="${BUILD_REVIEW_AGENT:-1}"
 BUILD_FIXER_AGENT="${BUILD_FIXER_AGENT:-1}"
 BUILD_RUMMAGER_AGENT="${BUILD_RUMMAGER_AGENT:-1}"
 
+# Namespace where the demo app / Tekton pipelines live (may differ from the factory ns).
+# Also accepted via FACTORY_WATCH_NAMESPACE when that points outside the factory ns.
+WORKLOAD_NAMESPACE="${WORKLOAD_NAMESPACE:-}"
+if [[ -z "${WORKLOAD_NAMESPACE}" \
+  && -n "${FACTORY_WATCH_NAMESPACE:-}" \
+  && "${FACTORY_WATCH_NAMESPACE}" != "${NAMESPACE}" ]]; then
+  WORKLOAD_NAMESPACE="${FACTORY_WATCH_NAMESPACE}"
+fi
+if [[ -n "${WORKLOAD_NAMESPACE}" && -z "${FACTORY_WATCH_NAMESPACE:-}" ]]; then
+  FACTORY_WATCH_NAMESPACE="${WORKLOAD_NAMESPACE}"
+fi
+
 require_env GITHUB_PAT
 require_env VLLM_URL
 VLLM_URL="$(normalize_vllm_url "${VLLM_URL}")"
@@ -462,12 +521,16 @@ DEPLOY_START_EPOCH="$(date +%s)"
 
 echo "==> Deploying agentic software factory to namespace ${NAMESPACE}" >&2
 echo "    VLLM_URL=${VLLM_URL}" >&2
+if [[ -n "${WORKLOAD_NAMESPACE}" && "${WORKLOAD_NAMESPACE}" != "${NAMESPACE}" ]]; then
+  echo "    WORKLOAD_NAMESPACE=${WORKLOAD_NAMESPACE} (kubernetes-mcp cross-namespace read)" >&2
+fi
 
 OVERLAY_DIR="$(render_gateway_overlay "${NAMESPACE}" "${VLLM_URL}" "${GITHUB_PAT}" "${VLLM_API_TOKEN}")"
 BUILD_LOG_DIR="$(mktemp -d)"
 trap 'rm -rf "${OVERLAY_DIR}" "${BUILD_LOG_DIR}"' EXIT
 
 apply_gateway_overlay "${OVERLAY_DIR}" "${NAMESPACE}"
+apply_kubernetes_mcp_workload_rbac "${NAMESPACE}" "${WORKLOAD_NAMESPACE}"
 
 apply_shared_storage "${NAMESPACE}"
 apply_factory_agent_config "${NAMESPACE}"

@@ -24,7 +24,7 @@ Then run `./deploy/deploy.sh` (or re-apply `factory-agent-config` + agent Config
 For a walkthrough, use a **separate** demo repository such as [redhat-screensaver](https://github.com/earvonen/redhat-screensaver) (Node bouncing-logo app with its own `openshift/` + `tekton/` manifests). That app is **not** packaged in this monorepo so the factory stays general.
 
 1. Point `FACTORY_GIT_CLONE_URL` (or `DEVELOPER_GIT_CLONE_URL`) at that repo / branch.
-2. Deploy the app into `agentic-demo` from **that** checkout, for example:
+2. Deploy the app into `agentic-demo` (or another namespace) from **that** checkout, for example:
 
    ```bash
    cd /path/to/redhat-screensaver
@@ -39,6 +39,15 @@ For a walkthrough, use a **separate** demo repository such as [redhat-screensave
    oc get route redhat-screensaver -n agentic-demo -o jsonpath='{.spec.host}{"\n"}'
    ```
 
+   If the app and its Tekton pipelines run in a **different** namespace than the factory (`OPENSHIFT_NAMESPACE`), set in `deploy/.env` before `./deploy/deploy.sh`:
+
+   ```bash
+   WORKLOAD_NAMESPACE=my-app-ns
+   # optional; deploy defaults this from WORKLOAD_NAMESPACE when unset:
+   # FACTORY_WATCH_NAMESPACE=my-app-ns
+   ```
+
+   That grants the factory `kubernetes-mcp` ServiceAccount read access in `my-app-ns` so Fixer/Rummager can list PipelineRuns and pod logs there.
 3. After agents merge PRs to GitHub, rebuild/redeploy the sample app from that repo (binary build or Tekton) so the cluster UI matches `main`/`test`.
 
 ## Bring your own
