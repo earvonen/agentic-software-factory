@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import yaml
@@ -12,6 +12,12 @@ import yaml
 from fixer_agent.json_util import parse_json_loose
 
 logger = logging.getLogger(__name__)
+
+# kubectl age cells: "62s", "5m7s", "2h", "3d1h", …
+_KUBECTL_AGE_RE = re.compile(
+    r"^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$",
+    re.IGNORECASE,
+)
 
 
 def parse_kubectl_table(text: str) -> list[dict[str, str]]:
@@ -82,16 +88,56 @@ def parse_resource_document(text: str) -> Any:
         return None
 
 
+def parse_kubectl_age_seconds(age: str) -> int | None:
+    """Parse a kubectl duration cell (``5m7s``, ``26m``, ``2h``) to seconds."""
+    s = (age or "").strip()
+    if not s or s.lower() in ("<unknown>", "<none>", "<nil>", "none"):
+        return None
+    m = _KUBECTL_AGE_RE.fullmatch(s)
+    if not m or not any(m.groups()):
+        return None
+    days, hours, mins, secs = (int(x) if x else 0 for x in m.groups())
+    return days * 86400 + hours * 3600 + mins * 60 + secs
+
+
+def completion_time_from_kubectl_cell(
+    cell: str,
+    *,
+    now: datetime,
+) -> str | None:
+    """
+    Turn a COMPLETIONTIME table cell into an RFC3339 UTC timestamp.
+
+    ``kubectl get`` prints relative ages (``5m7s``), not ISO times. Convert using ``now``.
+    ISO/RFC3339 cells are passed through when present.
+    """
+    s = (cell or "").strip()
+    if not s or s.lower() in ("<unknown>", "<none>", "<nil>", "none"):
+        return None
+    if "T" in s or s.endswith("Z") or "+" in s[1:]:
+        # Likely an absolute timestamp already.
+        return s
+    age_sec = parse_kubectl_age_seconds(s)
+    if age_sec is None:
+        return None
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    completed = now.astimezone(timezone.utc) - timedelta(seconds=age_sec)
+    # Second precision matches typical Kubernetes API timestamps.
+    return completed.replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def resource_list_from_mcp_text(
     text: str,
     *,
     default_namespace: str | None = None,
+    now: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """
     Turn MCP list-tool text into resource-like dicts when possible.
 
     Prefer a JSON list/dict; otherwise synthesize minimal objects from a kubectl table
-    (enough for failure/pipeline filters; hydrate with ``resources_get`` for full specs).
+    (enough for failure/pipeline/completion filters; hydrate with ``resources_get`` for full specs).
     """
     data = parse_resource_document(text)
     if isinstance(data, list):
@@ -114,6 +160,7 @@ def resource_list_from_mcp_text(
             )
         return []
 
+    clock = now or datetime.now(timezone.utc)
     out: list[dict[str, Any]] = []
     for row in rows:
         name = (row.get("NAME") or "").strip()
@@ -150,5 +197,13 @@ def resource_list_from_mcp_text(
                     "reason": reason or None,
                 }
             ]
+        completion_cell = (row.get("COMPLETIONTIME") or row.get("COMPLETION") or "").strip()
+        completion_iso = completion_time_from_kubectl_cell(completion_cell, now=clock)
+        if completion_iso:
+            obj["status"]["completionTime"] = completion_iso
+        start_cell = (row.get("STARTTIME") or row.get("START") or "").strip()
+        start_iso = completion_time_from_kubectl_cell(start_cell, now=clock)
+        if start_iso:
+            obj["status"]["startTime"] = start_iso
         out.append(obj)
     return out

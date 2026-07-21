@@ -168,7 +168,7 @@ Before running the install script, ensure you have:
    | `FIXER_WATCH_NAMESPACE` | No | Optional Fixer-only watch ns (else `FACTORY_WATCH_NAMESPACE`) |
    | `FIXER_PIPELINE_NAME` | No | Tekton `Pipeline` name Fixer reacts to (default `redhat-screensaver-build`) |
    | `FIXER_POLL_INTERVAL_SECONDS` | No | Sleep between Fixer polls (default `120`) |
-   | `FIXER_MAX_COMPLETION_AGE_SECONDS` | No | Only consider failures whose `completionTime` is within this window (default `120`, same as poll) |
+   | `FIXER_MAX_COMPLETION_AGE_SECONDS` | No | Cold-start lookback only (default `120`); later polls use a saved completion cursor |
    | `RUMMAGER_WATCH_NAMESPACE` | No | Optional Rummager-only watch ns (else `FACTORY_WATCH_NAMESPACE`) |
    | `RUMMAGER_POD_LABEL_NAME` / `RUMMAGER_POD_LABEL_VALUE` | No | Pod selector (default `app` / `redhat-screensaver`) |
    | `RUMMAGER_GIT_REPOSITORY` | No | Optional `owner/repo` override (else derived from `FACTORY_GIT_CLONE_URL`) |

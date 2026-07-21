@@ -43,7 +43,42 @@ def _spec_param(pr: dict[str, Any], key: str) -> str | None:
     return None
 
 
-def _owner_repo_from_clone_url(clone_url: str) -> tuple[str, str] | None:
+def _pipeline_spec_param_default(pr: dict[str, Any], key: str) -> str | None:
+    """
+    Read a param default from embedded pipelineSpec (status or spec).
+
+    PipelineRuns often omit params that use Pipeline defaults; Tekton still embeds
+    those defaults under status.pipelineSpec.params[].default after the run.
+    """
+    for root_key in ("status", "spec"):
+        root = pr.get(root_key) or {}
+        if not isinstance(root, dict):
+            continue
+        ps = root.get("pipelineSpec") or {}
+        if not isinstance(ps, dict):
+            continue
+        for p in ps.get("params") or []:
+            if not isinstance(p, dict) or p.get("name") != key:
+                continue
+            v = p.get("default")
+            if v is None:
+                return None
+            if isinstance(v, str):
+                s = v.strip()
+                return s if s else None
+            return str(v).strip() or None
+    return None
+
+
+def param_or_default(pr: dict[str, Any], key: str) -> str | None:
+    return _spec_param(pr, key) or _pipeline_spec_param_default(pr, key)
+
+
+def _param_or_default(pr: dict[str, Any], key: str) -> str | None:
+    return param_or_default(pr, key)
+
+
+def owner_repo_from_clone_url(clone_url: str) -> tuple[str, str] | None:
     """Best-effort owner/repo for GitHub PRs and logging; supports https and git@ GitHub, else URL path tail."""
     u = clone_url.strip()
     m = _GITHUB_HTTPS.search(u)
@@ -65,6 +100,10 @@ def _owner_repo_from_clone_url(clone_url: str) -> tuple[str, str] | None:
     return None
 
 
+def _owner_repo_from_clone_url(clone_url: str) -> tuple[str, str] | None:
+    return owner_repo_from_clone_url(clone_url)
+
+
 def _annotation(pr: dict[str, Any], key: str) -> str | None:
     md = pr.get("metadata") or {}
     ann = md.get("annotations") or {}
@@ -84,13 +123,13 @@ def discover_git_source(pipelinerun: dict[str, Any]) -> GitSource | None:
     Resolve the GitHub repo (owner/repo) and revision from the PipelineRun. Fixer never clones or
     pushes; this is used only to scope GitHub MCP calls and the PR base branch.
 
-    Primary: ``spec.params`` — ``git-url`` and ``git-revision``. The same ``git-revision`` value is used
-    as the GitHub PR merge base (``base``).
+    Primary: ``spec.params`` — ``git-url`` / ``git-revision`` (values), then the same names under
+    ``status.pipelineSpec.params[].default`` when the run omitted optional params.
 
-    Fallback: Pipelines-as-Code annotations and GitHub URLs in annotations.
+    Fallback: Pipelines-as-Code annotations and GitHub URLs in annotations / embedded specs.
     """
-    git_url = _spec_param(pipelinerun, "git-url")
-    git_revision = _spec_param(pipelinerun, "git-revision")
+    git_url = _param_or_default(pipelinerun, "git-url")
+    git_revision = _param_or_default(pipelinerun, "git-revision")
     if git_url:
         parsed = _owner_repo_from_clone_url(git_url)
         if not parsed:
@@ -117,8 +156,8 @@ def discover_git_source(pipelinerun: dict[str, Any]) -> GitSource | None:
             owner=org,
             repo=repo,
             clone_url=clone_url,
-            revision=sha or branch,
-            default_branch_hint=branch,
+            revision=sha or branch or git_revision,
+            default_branch_hint=branch or git_revision,
         )
 
     md = pipelinerun.get("metadata") or {}
@@ -135,8 +174,8 @@ def discover_git_source(pipelinerun: dict[str, Any]) -> GitSource | None:
                     owner=o,
                     repo=r,
                     clone_url=f"https://github.com/{o}/{r}.git",
-                    revision=sha,
-                    default_branch_hint=branch,
+                    revision=sha or git_revision,
+                    default_branch_hint=branch or git_revision,
                 )
 
     src = _first_github_url(pr_url)
@@ -148,8 +187,23 @@ def discover_git_source(pipelinerun: dict[str, Any]) -> GitSource | None:
                 owner=o,
                 repo=r,
                 clone_url=f"https://github.com/{o}/{r}.git",
-                revision=sha,
-                default_branch_hint=branch,
+                revision=sha or git_revision,
+                default_branch_hint=branch or git_revision,
+            )
+
+    # Last resort: any GitHub URL embedded in the object (task defaults, etc.).
+    blob = str(pipelinerun)
+    url = _first_github_url(blob)
+    if url:
+        m = _GITHUB_HTTPS.search(url)
+        if m:
+            o, r = m.group(1), m.group(2)
+            return GitSource(
+                owner=o,
+                repo=r,
+                clone_url=f"https://github.com/{o}/{r}.git",
+                revision=git_revision,
+                default_branch_hint=git_revision,
             )
 
     return None

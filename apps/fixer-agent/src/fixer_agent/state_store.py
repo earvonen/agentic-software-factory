@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 
 class StateStore:
-    """Tracks PipelineRuns already handled (by UID) to avoid duplicate PRs."""
+    """Tracks PipelineRuns already handled (by UID) and the completion-time poll cursor."""
 
     def __init__(self, path: str) -> None:
         self._path = Path(path)
@@ -52,4 +52,17 @@ class StateStore:
         data = self.load()
         runs = data.setdefault("processed_runs", {})
         runs[pipelinerun_uid] = meta
+        self._atomic_write(data)
+
+    def get_completion_cursor(self) -> str | None:
+        """ISO-8601 UTC timestamp: only failures completing after this are considered."""
+        raw = self.load().get("completion_cursor")
+        if raw is None:
+            return None
+        text = str(raw).strip()
+        return text or None
+
+    def set_completion_cursor(self, iso_utc: str) -> None:
+        data = self.load()
+        data["completion_cursor"] = iso_utc
         self._atomic_write(data)

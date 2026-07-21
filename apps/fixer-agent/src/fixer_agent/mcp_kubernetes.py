@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from llama_stack_client import LlamaStackClient
@@ -98,24 +98,59 @@ def _parse_k8s_timestamp(iso: str) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
+def pipelinerun_completed_after(
+    pr: dict[str, Any],
+    not_before: datetime | None,
+) -> bool:
+    """
+    If not_before is set, require status.completionTime strictly after not_before (UTC).
+
+    Runs without a parseable completionTime are included (with a warning): kubectl list
+    tables often omit ISO times, and dropping them silently misses real failures.
+    """
+    if not_before is None:
+        return True
+    name = str((pr.get("metadata") or {}).get("name") or "?")
+    raw = (pr.get("status") or {}).get("completionTime")
+    if not raw:
+        logger.warning(
+            "PipelineRun %s has no completionTime; including despite cursor %s",
+            name,
+            not_before.isoformat(),
+        )
+        return True
+    completed = _parse_k8s_timestamp(str(raw))
+    if completed is None:
+        logger.warning(
+            "PipelineRun %s has unparseable completionTime %r; including despite cursor %s",
+            name,
+            raw,
+            not_before.isoformat(),
+        )
+        return True
+    return completed > not_before
+
+
 def pipelinerun_completion_within_max_age(
     pr: dict[str, Any],
     max_age_seconds: int | None,
 ) -> bool:
-    """
-    If max_age_seconds is set, require status.completionTime within the last max_age_seconds (UTC).
-    Runs without completionTime are excluded when the filter is active.
-    """
+    """Backward-compatible helper: completion within the last max_age_seconds from now."""
     if max_age_seconds is None:
         return True
+    not_before = datetime.now(timezone.utc) - timedelta(seconds=max_age_seconds)
+    # Inclusive of the boundary for the old semantics (age <= max).
     raw = (pr.get("status") or {}).get("completionTime")
     if not raw:
-        return False
+        logger.warning(
+            "PipelineRun %s has no completionTime; including in max-age window",
+            (pr.get("metadata") or {}).get("name", "?"),
+        )
+        return True
     completed = _parse_k8s_timestamp(str(raw))
     if completed is None:
-        return False
-    now = datetime.now(timezone.utc)
-    age_sec = (now - completed).total_seconds()
+        return True
+    age_sec = (datetime.now(timezone.utc) - completed).total_seconds()
     if age_sec < 0:
         return True
     return age_sec <= max_age_seconds
@@ -212,7 +247,15 @@ def _response_to_plain(obj: Any) -> Any:
 
 
 def _collect_mcp_call_outputs(response: Any, tool_name: str) -> list[str]:
+    """
+    Collect successful MCP tool output strings from a Responses API payload.
+
+    When the model retries a tool, the response may contain both a failed and a
+    successful ``mcp_call``. Prefer successes; only raise if every call for this
+    tool failed (or none produced output).
+    """
     texts: list[str] = []
+    errors: list[Any] = []
 
     def walk(obj: Any) -> None:
         if obj is None:
@@ -222,10 +265,10 @@ def _collect_mcp_call_outputs(response: Any, tool_name: str) -> list[str]:
         if isinstance(obj, dict):
             if obj.get("type") == "mcp_call" and obj.get("name") == tool_name:
                 err = obj.get("error")
-                if err:
-                    raise RuntimeError(f"MCP tool {tool_name!r} failed via Llama Stack: {err}")
                 out = obj.get("output")
-                if isinstance(out, str) and out.strip():
+                if err:
+                    errors.append(err)
+                elif isinstance(out, str) and out.strip():
                     texts.append(out)
             for value in obj.values():
                 walk(value)
@@ -236,10 +279,14 @@ def _collect_mcp_call_outputs(response: Any, tool_name: str) -> list[str]:
     walk(getattr(response, "output", None))
     walk(_response_to_plain(response))
 
-    output_text = getattr(response, "output_text", None)
-    if isinstance(output_text, str) and output_text.strip():
-        texts.append(output_text)
-    return texts
+    if texts:
+        return texts
+
+    # Do not fall back to model output_text: it is often prose about the tool
+    # ("The tool returned an empty array…") and breaks YAML/table parsers.
+    if errors:
+        raise RuntimeError(f"MCP tool {tool_name!r} failed via Llama Stack: {errors[0]}")
+    return []
 
 
 def _require_responses_api(client: LlamaStackClient) -> None:
@@ -293,8 +340,14 @@ def _parse_resource_object(text: str) -> dict[str, Any] | None:
             v = data.get(k)
             if isinstance(v, dict) and ("metadata" in v or "kind" in v):
                 return v
-        return data
+        # Require a Kubernetes-shaped object; reject model prose / random dicts.
+        if "metadata" in data or data.get("kind") or data.get("apiVersion"):
+            return data
     return None
+
+
+def _resource_name(obj: dict[str, Any]) -> str:
+    return str((obj.get("metadata") or {}).get("name") or "").strip()
 
 
 def _hydrate_resource(
@@ -308,7 +361,7 @@ def _hydrate_resource(
     namespace: str,
     name: str,
 ) -> dict[str, Any] | None:
-    return _resources_get(
+    detail = _resources_get_optional(
         client,
         connector,
         model_id,
@@ -318,93 +371,27 @@ def _hydrate_resource(
         namespace=namespace,
         name=name,
     )
-
-
-def list_failed_pipelineruns(
-    client: LlamaStackClient,
-    settings: Settings,
-    model_id: str,
-) -> list[dict[str, Any]]:
-    """List failed PipelineRuns in the watched namespace via the openshift (Kubernetes) MCP connector."""
-    connector = _openshift_connector(client, settings)
-    if not connector:
-        raise RuntimeError(
-            f"No OpenShift/Kubernetes connector for Fixer poll; check FIXER_TOOL_GROUP_IDS="
-            f"{settings.tool_group_ids!r} and gateway connectors."
+    if detail is None:
+        return None
+    got = _resource_name(detail)
+    if got and got != name:
+        logger.warning(
+            "resources_get for %s %s/%s returned mismatched name %r; ignoring",
+            kind,
+            namespace,
+            name,
+            got,
         )
-
-    tool = settings.mcp_tool_resources_list.strip()
-    kwargs: dict[str, Any] = {
-        "apiVersion": TEKTON_API_VERSION,
-        "kind": PIPELINERUN_KIND,
-        "namespace": settings.kubernetes_namespace,
-    }
-    prompt = (
-        f"List Tekton PipelineRun resources in namespace {settings.kubernetes_namespace!r}. "
-        f"Call the {tool} tool with these arguments: {json.dumps(kwargs)}"
-    )
-    text = _call_tool(client, connector, model_id, tool, kwargs, prompt)
-    # kubernetes-mcp resources_list returns a kubectl table (not JSON); synthesize then hydrate.
-    items = resource_list_from_mcp_text(text, default_namespace=settings.kubernetes_namespace)
-    logger.info(
-        "resources_list PipelineRun: parsed %s item(s) from MCP output (len=%s)",
-        len(items),
-        len(text or ""),
-    )
-
-    failed = [item for item in items if _is_pipelinerun_failed(item)]
-    matched = [
-        item
-        for item in failed
-        if pipelinerun_matches_configured_pipeline(
-            item, settings.pipeline_name, settings.pipeline_namespace
+        return None
+    if not got:
+        logger.warning(
+            "resources_get for %s %s/%s returned object without metadata.name; ignoring",
+            kind,
+            namespace,
+            name,
         )
-    ]
-    if len(matched) < len(failed):
-        logger.info(
-            "Filtered failed PipelineRuns: %s match pipeline %r (namespace filter: %s), %s ignored",
-            len(matched),
-            settings.pipeline_name,
-            settings.pipeline_namespace or "any",
-            len(failed) - len(matched),
-        )
-
-    hydrated: list[dict[str, Any]] = []
-    for item in matched:
-        md = item.get("metadata") or {}
-        name = str(md.get("name") or "").strip()
-        namespace = str(md.get("namespace") or settings.kubernetes_namespace).strip()
-        if not name:
-            continue
-        detail = _hydrate_resource(
-            client,
-            connector,
-            model_id,
-            settings,
-            api_version=TEKTON_API_VERSION,
-            kind=PIPELINERUN_KIND,
-            namespace=namespace,
-            name=name,
-        )
-        if detail is None:
-            logger.warning("resources_get failed for PipelineRun %s/%s; using list summary", namespace, name)
-            hydrated.append(item)
-        else:
-            hydrated.append(detail)
-
-    windowed = [
-        item
-        for item in hydrated
-        if pipelinerun_completion_within_max_age(item, settings.max_completion_age_seconds)
-    ]
-    if settings.max_completion_age_seconds is not None and len(windowed) < len(hydrated):
-        logger.info(
-            "Completion-time window (%ss): %s of %s failed runs still eligible",
-            settings.max_completion_age_seconds,
-            len(windowed),
-            len(hydrated),
-        )
-    return windowed
+        return None
+    return detail
 
 
 def _resources_get(
@@ -428,6 +415,187 @@ def _resources_get(
     return _parse_resource_object(text)
 
 
+def _resources_get_optional(
+    client: LlamaStackClient,
+    connector: ConnectorInfo,
+    model_id: str,
+    settings: Settings,
+    *,
+    api_version: str,
+    kind: str,
+    namespace: str,
+    name: str,
+) -> dict[str, Any] | None:
+    """Like ``_resources_get`` but logs and returns None on MCP/tool failure."""
+    try:
+        return _resources_get(
+            client,
+            connector,
+            model_id,
+            settings,
+            api_version=api_version,
+            kind=kind,
+            namespace=namespace,
+            name=name,
+        )
+    except Exception as e:
+        logger.warning(
+            "resources_get failed for %s %s/%s: %s",
+            kind,
+            namespace,
+            name,
+            e,
+        )
+        return None
+
+
+def list_failed_pipelineruns(
+    client: LlamaStackClient,
+    settings: Settings,
+    model_id: str,
+    *,
+    not_before: datetime | None = None,
+    now: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """
+    List failed PipelineRuns in the watched namespace via the openshift (Kubernetes) MCP connector.
+
+    When ``not_before`` is set, only runs with status.completionTime strictly after that
+    instant are returned (watermark / cursor semantics). When ``not_before`` is None and
+    ``max_completion_age_seconds`` is set, fall back to a sliding window from now (legacy).
+    When both are unset/None, no completion-time filter is applied.
+
+    ``now`` is used to convert kubectl relative COMPLETIONTIME ages into absolute timestamps.
+    """
+    clock = now or datetime.now(timezone.utc)
+    connector = _openshift_connector(client, settings)
+    if not connector:
+        raise RuntimeError(
+            f"No OpenShift/Kubernetes connector for Fixer poll; check FIXER_TOOL_GROUP_IDS="
+            f"{settings.tool_group_ids!r} and gateway connectors."
+        )
+
+    tool = settings.mcp_tool_resources_list.strip()
+    kwargs: dict[str, Any] = {
+        "apiVersion": TEKTON_API_VERSION,
+        "kind": PIPELINERUN_KIND,
+        "namespace": settings.kubernetes_namespace,
+    }
+    prompt = (
+        f"List Tekton PipelineRun resources in namespace {settings.kubernetes_namespace!r}. "
+        f"Call the {tool} tool with these arguments: {json.dumps(kwargs)}"
+    )
+    text = _call_tool(client, connector, model_id, tool, kwargs, prompt)
+    # kubectl-mcp resources_list returns a kubectl table (not JSON); synthesize then hydrate.
+    items = resource_list_from_mcp_text(
+        text,
+        default_namespace=settings.kubernetes_namespace,
+        now=clock,
+    )
+    logger.info(
+        "resources_list PipelineRun: parsed %s item(s) from MCP output (len=%s)",
+        len(items),
+        len(text or ""),
+    )
+
+    failed = [item for item in items if _is_pipelinerun_failed(item)]
+    matched = [
+        item
+        for item in failed
+        if pipelinerun_matches_configured_pipeline(
+            item, settings.pipeline_name, settings.pipeline_namespace
+        )
+    ]
+    if len(matched) < len(failed):
+        logger.info(
+            "Filtered failed PipelineRuns: %s match pipeline %r (namespace filter: %s), %s ignored",
+            len(matched),
+            settings.pipeline_name,
+            settings.pipeline_namespace or "any",
+            len(failed) - len(matched),
+        )
+
+    # Apply the completion window on list-derived times first so we only hydrate eligible runs.
+    if not_before is not None:
+        eligible = [item for item in matched if pipelinerun_completed_after(item, not_before)]
+        logger.info(
+            "Completion cursor: %s of %s failed runs completed after %s",
+            len(eligible),
+            len(matched),
+            not_before.isoformat(),
+        )
+        for item in matched:
+            if item in eligible:
+                continue
+            md = item.get("metadata") or {}
+            logger.info(
+                "Skipping %s: completionTime %s not after %s",
+                md.get("name"),
+                (item.get("status") or {}).get("completionTime"),
+                not_before.isoformat(),
+            )
+        to_hydrate = eligible
+    else:
+        to_hydrate = [
+            item
+            for item in matched
+            if pipelinerun_completion_within_max_age(item, settings.max_completion_age_seconds)
+        ]
+        if settings.max_completion_age_seconds is not None and len(to_hydrate) < len(matched):
+            logger.info(
+                "Completion-time window (%ss): %s of %s failed runs still eligible",
+                settings.max_completion_age_seconds,
+                len(to_hydrate),
+                len(matched),
+            )
+
+    hydrated: list[dict[str, Any]] = []
+    for item in to_hydrate:
+        md = item.get("metadata") or {}
+        name = str(md.get("name") or "").strip()
+        namespace = str(md.get("namespace") or settings.kubernetes_namespace).strip()
+        if not name:
+            continue
+        detail = _hydrate_resource(
+            client,
+            connector,
+            model_id,
+            settings,
+            api_version=TEKTON_API_VERSION,
+            kind=PIPELINERUN_KIND,
+            namespace=namespace,
+            name=name,
+        )
+        if detail is None:
+            logger.warning("resources_get failed for PipelineRun %s/%s; using list summary", namespace, name)
+            hydrated.append(item)
+            continue
+        # Prefer API completionTime; keep list-derived estimate if hydrate omitted it.
+        list_ct = (item.get("status") or {}).get("completionTime")
+        detail_status = detail.setdefault("status", {})
+        if list_ct and not detail_status.get("completionTime"):
+            detail_status["completionTime"] = list_ct
+        hydrated.append(detail)
+
+    if not_before is None:
+        return hydrated
+
+    # Re-check with hydrated timestamps when the API provided a more precise value.
+    windowed: list[dict[str, Any]] = []
+    for item in hydrated:
+        if pipelinerun_completed_after(item, not_before):
+            windowed.append(item)
+        else:
+            md = item.get("metadata") or {}
+            logger.info(
+                "Skipping %s after hydrate: completionTime %s not after %s",
+                md.get("name"),
+                (item.get("status") or {}).get("completionTime"),
+                not_before.isoformat(),
+            )
+    return windowed
+
+
 def _list_taskruns_for_pipelinerun(
     client: LlamaStackClient,
     connector: ConnectorInfo,
@@ -448,7 +616,11 @@ def _list_taskruns_for_pipelinerun(
         f"List Tekton TaskRun resources in namespace {namespace!r} for PipelineRun {pr_name!r} "
         f"(labelSelector {label_selector!r}). Call the {tool} tool with these arguments: {json.dumps(kwargs)}"
     )
-    text = _call_tool(client, connector, model_id, tool, kwargs, prompt)
+    try:
+        text = _call_tool(client, connector, model_id, tool, kwargs, prompt)
+    except Exception as e:
+        logger.warning("resources_list TaskRuns failed for PipelineRun %s/%s: %s", namespace, pr_name, e)
+        return []
     summaries = resource_list_from_mcp_text(text, default_namespace=namespace)
     hydrated: list[dict[str, Any]] = []
     for item in summaries:
@@ -534,23 +706,43 @@ def build_incident_context_via_mcp(
         )
 
     md = pipelinerun_summary.get("metadata") or {}
-    name = str(md.get("name") or "unknown")
-    namespace = str(md.get("namespace") or settings.kubernetes_namespace)
-    uid = str(md.get("uid") or name)
-
-    detail = (
-        _resources_get(
-            client,
-            connector,
-            model_id,
-            settings,
-            api_version=TEKTON_API_VERSION,
-            kind=PIPELINERUN_KIND,
-            namespace=namespace,
-            name=name,
+    name = str(md.get("name") or "").strip()
+    namespace = str(md.get("namespace") or settings.kubernetes_namespace).strip()
+    uid = str(md.get("uid") or "").strip()
+    if not name:
+        raise RuntimeError(
+            f"PipelineRun summary in {namespace!r} is missing metadata.name "
+            f"(MCP hydrate likely returned non-resource content)"
         )
-        or pipelinerun_summary
+
+    # List hydration often already fetched the full object; avoid a redundant MCP get
+    # (LLM-mediated calls are flaky and previously aborted the whole poll on Error code 1).
+    status = pipelinerun_summary.get("status") or {}
+    spec = pipelinerun_summary.get("spec") or {}
+    already_detailed = bool(
+        uid
+        and (status.get("pipelineSpec") or spec.get("params") is not None)
+        and (status.get("conditions") or status.get("completionTime"))
     )
+    if already_detailed:
+        detail = pipelinerun_summary
+    else:
+        detail = (
+            _hydrate_resource(
+                client,
+                connector,
+                model_id,
+                settings,
+                api_version=TEKTON_API_VERSION,
+                kind=PIPELINERUN_KIND,
+                namespace=namespace,
+                name=name,
+            )
+            or pipelinerun_summary
+        )
+        uid = str((detail.get("metadata") or {}).get("uid") or uid or name)
+    if not uid:
+        uid = name
 
     pr_json = json.dumps(detail, indent=2, sort_keys=True, default=str)
     if len(pr_json.encode("utf-8")) > settings.pipelinerun_yaml_max_bytes:

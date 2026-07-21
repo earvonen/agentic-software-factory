@@ -16,7 +16,9 @@ can research the code and publish its own pull request.
    Kubernetes MCP `resources_list` (`tekton.dev/v1`, `PipelineRun`).
 2. Keep only runs with `status.conditions[].type=Succeeded,status=False`, whose
    `spec.pipelineRef.name` matches **`FIXER_PIPELINE_NAME`** (optionally scoped by
-   **`FIXER_PIPELINE_NAMESPACE`**), and — if set — within **`FIXER_MAX_COMPLETION_AGE_SECONDS`**.
+   **`FIXER_PIPELINE_NAMESPACE`**). Time filter: after the first poll, only failures whose
+   `completionTime` is after the previous poll’s start (saved cursor). On cold start (no cursor),
+   use **`FIXER_MAX_COMPLETION_AGE_SECONDS`** lookback (default 120s).
 3. For each match, build incident context via Kubernetes MCP: the `PipelineRun` detail
    (`resources_get`), its `TaskRun`s (`resources_list` with `labelSelector
    tekton.dev/pipelineRun=<name>`), and their pod logs (`pods_log`).
@@ -47,7 +49,7 @@ can research the code and publish its own pull request.
 | `LLAMA_STACK_BASE_URL` | **Yes** | — | Gateway URL (sole external network dependency). |
 | `FIXER_TOOL_GROUP_IDS` | **Yes** | — | GitHub + OpenShift MCP connector aliases (e.g. `mcp-github,mcp-openshift`). |
 | `FIXER_POLL_INTERVAL_SECONDS` | No | `120` | Sleep between poll loops. |
-| `FIXER_MAX_COMPLETION_AGE_SECONDS` | No | `120` (same as poll) | Only failed runs whose `completionTime` is within this many seconds (UTC). Keep equal to the poll interval; empty disables the window. |
+| `FIXER_MAX_COMPLETION_AGE_SECONDS` | No | `120` | Cold-start lookback only (no saved cursor yet). Later polls use a cursor from the previous poll start through now. Empty disables time filtering on cold start. |
 | `FIXER_STATE_FILE` | No | `/tmp/fixer-agent-state.json` | JSON file of processed PipelineRun UIDs. |
 | `FIXER_WORKSPACE_ROOT` | No | `/tmp/fixer-workspaces` | Parent directory for empty per-run staging directories. |
 | `FIXER_MAX_LLM_ITERATIONS` | No | `40` | Max Responses API tool-loop turns. |

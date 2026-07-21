@@ -6,6 +6,7 @@ import re
 import shutil
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -17,10 +18,16 @@ from fixer_agent.connector_tools import (
     list_connectors,
     resolve_connector,
 )
-from fixer_agent.git_repo import GitSource, discover_git_source
+from fixer_agent.git_repo import GitSource, discover_git_source, owner_repo_from_clone_url, param_or_default
+
 from fixer_agent.llama_tools import run_tool_assisted_fix
 from fixer_agent.mcp_github import create_pull_request_via_mcp
-from fixer_agent.mcp_kubernetes import IncidentContext, build_incident_context_via_mcp, list_failed_pipelineruns
+from fixer_agent.mcp_kubernetes import (
+    IncidentContext,
+    _parse_k8s_timestamp,
+    build_incident_context_via_mcp,
+    list_failed_pipelineruns,
+)
 from fixer_agent.state_store import StateStore
 
 logger = logging.getLogger(__name__)
@@ -186,21 +193,53 @@ def process_failed_run(
     pr_summary: dict[str, Any],
 ) -> None:
     ctx = build_incident_context_via_mcp(client, settings, model_id, pr_summary)
+    if ctx.pipelinerun_name in ("", "unknown") or ctx.pipelinerun_uid in ("", "unknown"):
+        logger.warning(
+            "Refusing to process PipelineRun with unknown identity; will retry next poll"
+        )
+        return
     if state.is_processed(ctx.pipelinerun_uid):
         return
 
     # Prefer the hydrated PipelineRun (list summaries from MCP tables lack spec.params).
-    src = discover_git_source(pr_summary)
+    src = None
+    try:
+        detail = json.loads(ctx.pipelinerun_json)
+        if isinstance(detail, dict):
+            src = discover_git_source(detail)
+    except json.JSONDecodeError:
+        pass
     if not src:
-        try:
-            detail = json.loads(ctx.pipelinerun_json)
-            if isinstance(detail, dict):
-                src = discover_git_source(detail)
-        except json.JSONDecodeError:
-            pass
+        src = discover_git_source(pr_summary)
+    if not src and settings.git_clone_url:
+        parsed = owner_repo_from_clone_url(settings.git_clone_url)
+        if parsed:
+            owner, repo = parsed
+            revision = None
+            try:
+                detail = json.loads(ctx.pipelinerun_json)
+                if isinstance(detail, dict):
+                    revision = param_or_default(detail, "git-revision")
+            except json.JSONDecodeError:
+                pass
+            revision = revision or settings.git_branch
+            src = GitSource(
+                owner=owner,
+                repo=repo,
+                clone_url=settings.git_clone_url.strip(),
+                revision=revision,
+                default_branch_hint=revision,
+            )
+            logger.info(
+                "Using configured git clone URL fallback for PipelineRun %s/%s → %s/%s",
+                ctx.namespace,
+                ctx.pipelinerun_name,
+                owner,
+                repo,
+            )
     if not src:
         logger.warning(
-            "PipelineRun %s/%s: could not resolve GitHub repo from annotations; skipping",
+            "PipelineRun %s/%s: could not resolve GitHub repo from params/annotations; skipping",
             ctx.namespace,
             ctx.pipelinerun_name,
         )
@@ -320,7 +359,17 @@ def run_forever(settings: Settings, state: StateStore) -> None:
 
     while True:
         try:
-            failed = list_failed_pipelineruns(client, settings, model_id)
+            poll_started = datetime.now(timezone.utc)
+            not_before = _completion_not_before(settings, state, poll_started)
+            if not_before is not None:
+                logger.info(
+                    "Poll window: failures completing after %s through %s",
+                    not_before.isoformat(),
+                    poll_started.isoformat(),
+                )
+            failed = list_failed_pipelineruns(
+                client, settings, model_id, not_before=not_before, now=poll_started
+            )
             if failed:
                 logger.info(
                     "Poll: %s failed PipelineRun(s) in %s matching pipeline %s",
@@ -335,11 +384,43 @@ def run_forever(settings: Settings, state: StateStore) -> None:
                     settings.poll_interval_seconds,
                 )
             for pr_obj in failed:
-                process_failed_run(settings, state, client, model_id, pr_obj)
+                try:
+                    process_failed_run(settings, state, client, model_id, pr_obj)
+                except Exception:
+                    name = ((pr_obj.get("metadata") or {}).get("name") or "?")
+                    logger.exception("Failed processing PipelineRun %s; continuing poll", name)
+            # Advance watermark to poll start so failures during this cycle remain eligible next time.
+            if settings.max_completion_age_seconds is not None:
+                state.set_completion_cursor(poll_started.isoformat())
         except Exception:
             logger.exception("Poll iteration failed")
 
         time.sleep(settings.poll_interval_seconds)
+
+
+def _completion_not_before(
+    settings: Settings,
+    state: StateStore,
+    poll_started: datetime,
+) -> datetime | None:
+    """
+    Lower bound for completionTime (exclusive).
+
+    When FIXER_MAX_COMPLETION_AGE_SECONDS is unset, time filtering is disabled.
+    Otherwise prefer the persisted cursor from the previous poll; on cold start use
+    now minus that lookback.
+    """
+    if settings.max_completion_age_seconds is None:
+        return None
+
+    raw = state.get_completion_cursor()
+    if raw:
+        parsed = _parse_k8s_timestamp(raw)
+        if parsed is not None:
+            return parsed
+        logger.warning("Ignoring unparseable completion_cursor %r", raw)
+
+    return poll_started - timedelta(seconds=settings.max_completion_age_seconds)
 
 
 def main() -> None:

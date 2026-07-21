@@ -44,9 +44,10 @@ class Settings(BaseSettings):
     max_completion_age_seconds: int | None = Field(
         120,
         validation_alias="FIXER_MAX_COMPLETION_AGE_SECONDS",
-        description="Only failed PipelineRuns whose status.completionTime is at most this many "
-        "seconds in the past (UTC) are considered. Default matches FIXER_POLL_INTERVAL_SECONDS "
-        "so each poll only sees failures since the previous sleep. Empty/unset disables the window.",
+        description="Cold-start lookback only: when Fixer has no saved completion cursor, consider "
+        "failed PipelineRuns whose status.completionTime is within this many seconds (UTC). "
+        "After the first poll, Fixer uses a cursor (last poll start) through 'now' instead. "
+        "Empty/unset disables completion-time filtering (and cursor lookback on cold start).",
     )
     state_file_path: str = Field("/tmp/fixer-agent-state.json", validation_alias="FIXER_STATE_FILE")
     workspace_root: str = Field("/tmp/fixer-workspaces", validation_alias="FIXER_WORKSPACE_ROOT")
@@ -80,6 +81,18 @@ class Settings(BaseSettings):
 
     pr_branch_prefix: str = Field("fixer-agent", validation_alias="FIXER_PR_BRANCH_PREFIX")
     dry_run_no_pr: bool = Field(False, validation_alias="FIXER_DRY_RUN_NO_PR")
+
+    git_clone_url: str | None = Field(
+        None,
+        description="Optional fallback clone URL when the PipelineRun omits git-url "
+        "(AliasChoices: FIXER_GIT_CLONE_URL, FACTORY_GIT_CLONE_URL)",
+        validation_alias=AliasChoices("FIXER_GIT_CLONE_URL", "FACTORY_GIT_CLONE_URL"),
+    )
+    git_branch: str | None = Field(
+        None,
+        description="Optional fallback PR base branch when git-revision is missing",
+        validation_alias=AliasChoices("FIXER_GIT_BRANCH", "FACTORY_GIT_BRANCH"),
+    )
 
     # Kubernetes (openshift connector) MCP tool name overrides. Defaults match the sample
     # tool subset in apps/llama-stack-kube-github/chat-payload-openshift-tekton-subset.json.

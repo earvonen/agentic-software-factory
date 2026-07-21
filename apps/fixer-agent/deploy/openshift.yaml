@@ -18,7 +18,7 @@ data:
   # Optional: require Pipeline CR in this namespace (defaults to pipelineRef.namespace or PipelineRun ns)
   # FIXER_PIPELINE_NAMESPACE: "shared-tekton"
   FIXER_POLL_INTERVAL_SECONDS: "120"
-  # Keep aligned with poll interval so each cycle only sees failures since the previous sleep
+  # Cold-start lookback only; after the first poll Fixer uses a saved completion cursor
   FIXER_MAX_COMPLETION_AGE_SECONDS: "120"
   FIXER_STATE_FILE: "/var/lib/fixer-agent/state.json"
   FIXER_WORKSPACE_ROOT: "/var/lib/fixer-agent/workspaces"
