@@ -1,6 +1,6 @@
 # Llama Stack on OpenShift (vLLM + MCP)
 
-All resources in this overlay use the OpenShift/Kubernetes namespace **`agentic-demo`**.
+All resources in this overlay use the OpenShift/Kubernetes namespace **`agentic-software-factory`**.
 
 Kubernetes/OpenShift manifests to run [Llama Stack](https://llamastack.github.io/) with:
 
@@ -32,11 +32,11 @@ The [Red Hat OpenShift AI Llama Stack Operator](https://docs.redhat.com/en/docum
 
    Do **not** install the upstream/community operator (`ogx-ai/ogx-k8s-operator` or `llamastack/llama-stack-k8s-operator` YAML)—it duplicates the RHOAI-managed operator and is unsupported on OpenShift AI clusters.
 
-3. **vLLM** reachable from namespace **`agentic-demo`** (Service URL + port; OpenAI base URL must end with **`/v1`**). Optionally a bearer token if your vLLM is protected.
+3. **vLLM** reachable from namespace **`agentic-software-factory`** (Service URL + port; OpenAI base URL must end with **`/v1`**). Optionally a bearer token if your vLLM is protected.
 
 4. **GitHub PAT** if you use the bundled GitHub MCP manifests: create or edit Secret `github-mcp-pat` (see below).
 
-5. **Kubernetes / OpenShift MCP** — `openshift/kubernetes-mcp.yaml` deploys **`quay.io/mcp-servers/kubernetes-mcp-server`** with a dedicated **`ServiceAccount`** and a namespace-scoped **read-only** `Role` (`get`, `list`, `watch` on core OpenShift/Kubernetes APIs plus **`tekton.dev`** for Tekton `PipelineRun` / `TaskRun` queries in **`agentic-demo`**). If MCP tools need **create/update/delete**, **cluster-scoped** reads (`Node`, `Namespace`, …), or other API groups, edit that `Role` (or switch to a `ClusterRole` + `ClusterRoleBinding` with care). For Llama Stack **connector** registration, set `MCP_OPENSHIFT_SSE_URL` to **`http://kubernetes-mcp:8080/sse`**. The bundled **call scripts** invoke tools via streamable HTTP at **`http://kubernetes-mcp:8080/mcp`** (same image, different transport).
+5. **Kubernetes / OpenShift MCP** — `openshift/kubernetes-mcp.yaml` deploys **`quay.io/mcp-servers/kubernetes-mcp-server`** with a dedicated **`ServiceAccount`** and a namespace-scoped **read-only** `Role` (`get`, `list`, `watch` on core OpenShift/Kubernetes APIs plus **`tekton.dev`** for Tekton `PipelineRun` / `TaskRun` queries in **`agentic-software-factory`**). If MCP tools need **create/update/delete**, **cluster-scoped** reads (`Node`, `Namespace`, …), or other API groups, edit that `Role` (or switch to a `ClusterRole` + `ClusterRoleBinding` with care). For Llama Stack **connector** registration, set `MCP_OPENSHIFT_SSE_URL` to **`http://kubernetes-mcp:8080/sse`**. The bundled **call scripts** invoke tools via streamable HTTP at **`http://kubernetes-mcp:8080/mcp`** (same image, different transport).
 
 ## Repository layout
 
@@ -65,14 +65,14 @@ The [Red Hat OpenShift AI Llama Stack Operator](https://docs.redhat.com/en/docum
 ## Configure before deploy
 
 1. **`openshift/secret.yaml`**  
-   Set `stringData.vllm-api-token` if vLLM requires a real bearer token. Otherwise the default `fake` is often enough. Prefer not committing secrets: create the Secret with `oc create secret generic llamastack-credentials --from-literal=vllm-api-token='…' -n agentic-demo` and omit `secret.yaml` from `kustomization.yaml` if you manage the Secret out of band.
+   Set `stringData.vllm-api-token` if vLLM requires a real bearer token. Otherwise the default `fake` is often enough. Prefer not committing secrets: create the Secret with `oc create secret generic llamastack-credentials --from-literal=vllm-api-token='…' -n agentic-software-factory` and omit `secret.yaml` from `kustomization.yaml` if you manage the Secret out of band.
 
 2. **`openshift/github-mcp-secret.yaml`**  
    Set `stringData.GITHUB_PERSONAL_ACCESS_TOKEN` to a [GitHub PAT](https://github.com/settings/personal-access-tokens/new) with the scopes your toolsets need. The [GitHub MCP Server](https://github.com/github/github-mcp-server) documents classic vs fine-grained tokens and scope filtering.  
    **Why a Secret:** the container image’s **HTTP** mode expects `Authorization: Bearer …` on each MCP request (unlike **stdio** mode, which uses the `GITHUB_PERSONAL_ACCESS_TOKEN` environment variable inside a single local process). Llama Stack’s connector config only stores a URL, not a GitHub token, so this repo uses an **nginx sidecar** that adds the `Authorization` header using the value from Secret `github-mcp-pat`. Between nginx and github-mcp-server, **`mcp-flatten`** rewrites `get_file_contents` (and similar) MCP `resource` payloads to plain text so Llama Stack’s Responses path does not drop file bodies. Llama Stack calls `http://github-mcp…:8080/` with no GitHub credentials; only workloads that can reach that `Service` can trigger GitHub API usage as that PAT—treat it as sensitive and use `NetworkPolicy` if required.
 
 3. **`openshift/configmap-mcp-endpoints.yaml`**  
-   Set **`VLLM_URL`** to your vLLM OpenAI base (cluster DNS, include **`/v1`**). The default `http://vllm-serving.agentic-demo.svc.cluster.local:8000/v1` is an in-cluster example—point at your real vLLM Service or Route. Defaults: **`MCP_GITHUB_SSE_URL`** → bundled **`github-mcp`** (streamable HTTP at **`/`**); **`MCP_OPENSHIFT_SSE_URL`** → bundled **`kubernetes-mcp`** (SSE at **`/sse`** for Llama Stack connectors). Point either URL elsewhere if you use an external MCP server. Edit **`openshift/kubernetes-mcp.yaml`** `Role` rules if MCP tools need writes, cluster-scoped access, or additional API groups.
+   Set **`VLLM_URL`** to your vLLM OpenAI base (cluster DNS, include **`/v1`**). The default `http://vllm-serving.agentic-software-factory.svc.cluster.local:8000/v1` is an in-cluster example—point at your real vLLM Service or Route. Defaults: **`MCP_GITHUB_SSE_URL`** → bundled **`github-mcp`** (streamable HTTP at **`/`**); **`MCP_OPENSHIFT_SSE_URL`** → bundled **`kubernetes-mcp`** (SSE at **`/sse`** for Llama Stack connectors). Point either URL elsewhere if you use an external MCP server. Edit **`openshift/kubernetes-mcp.yaml`** `Role` rules if MCP tools need writes, cluster-scoped access, or additional API groups.
 
 4. **Resources** (optional)  
    Edit `openshift/llamastackdistribution.yaml` `containerSpec.resources` and `storage.size` for your environment.
@@ -84,7 +84,7 @@ The [Red Hat OpenShift AI Llama Stack Operator](https://docs.redhat.com/en/docum
 
 ## Deploy
 
-From the repository root, use **`deploy-openshift.sh`** so **github-mcp** gets the correct `fsGroup` for your namespace’s OpenShift UID range (required after creating or recreating **`agentic-demo`**):
+From the repository root, use **`deploy-openshift.sh`** so **github-mcp** gets the correct `fsGroup` for your namespace’s OpenShift UID range (required after creating or recreating **`agentic-software-factory`**):
 
 ```bash
 ./deploy-openshift.sh
@@ -111,15 +111,15 @@ The operator creates a Service named **`llamastack-service`** (for CR `metadata.
 ## Verify
 
 ```bash
-oc get llamastackdistribution -n agentic-demo
-oc get pods,svc,route -n agentic-demo
-oc logs -n agentic-demo -l app=llama-stack --tail=100
+oc get llamastackdistribution -n agentic-software-factory
+oc get pods,svc,route -n agentic-software-factory
+oc logs -n agentic-software-factory -l app=llama-stack --tail=100
 ```
 
 **API Route** (Llama Stack HTTP/OpenAI-compatible):
 
 ```bash
-oc get route llamastack -n agentic-demo -o jsonpath='{.spec.host}{"\n"}'
+oc get route llamastack -n agentic-software-factory -o jsonpath='{.spec.host}{"\n"}'
 ```
 
 The Llama Stack HTTP API listens on port **8321** inside the cluster. OpenAI-compatible clients typically use `https://<route-host>/v1` (see [OpenAI compatibility](https://llamastack.github.io/docs/providers/openai)).
@@ -137,7 +137,7 @@ Tool group registration (`llama-stack-client toolgroups register …`) is only n
 **1. Verify connectors (optional)** — confirms Llama Stack can reach each MCP URL:
 
 ```bash
-HOST=$(oc get route llamastack -n agentic-demo -o jsonpath='{.spec.host}')
+HOST=$(oc get route llamastack -n agentic-software-factory -o jsonpath='{.spec.host}')
 curl -sS "https://${HOST}/v1beta/connectors" -H "Authorization: Bearer none"
 curl -sS "https://${HOST}/v1beta/connectors/github/tools" -H "Authorization: Bearer none"
 curl -sS "https://${HOST}/v1beta/connectors/openshift/tools" -H "Authorization: Bearer none"
@@ -158,7 +158,7 @@ llama-stack-client toolgroups register mcp-openshift --provider-id model-context
 
   ```bash
   # Syntax: localPort:servicePort — use a number or the Service's port *name* (operator uses name "http", not "llama-stack-client").
-  oc port-forward -n agentic-demo svc/llamastack-service 8321:http
+  oc port-forward -n agentic-software-factory svc/llamastack-service 8321:http
   llama-stack-client --endpoint http://127.0.0.1:8321 toolgroups register mcp-github \
     --provider-id model-context-protocol --mcp-endpoint "http://github-mcp:8080/"
   llama-stack-client --endpoint http://127.0.0.1:8321 toolgroups register mcp-openshift \
@@ -185,7 +185,7 @@ llama-stack-client toolgroups register mcp-openshift --provider-id model-context
   )
   ```
 
-The **`--mcp-endpoint`** value is stored and called **from the Llama Stack pod**, so it must resolve inside the cluster (same as `MCP_*` URLs in `llamastack-mcp-endpoints`—short names like `http://github-mcp:8080/` work when Llama Stack runs in **`agentic-demo`**). Tool group ids (`mcp-github`, `mcp-openshift`) are arbitrary but must be unique.
+The **`--mcp-endpoint`** value is stored and called **from the Llama Stack pod**, so it must resolve inside the cluster (same as `MCP_*` URLs in `llamastack-mcp-endpoints`—short names like `http://github-mcp:8080/` work when Llama Stack runs in **`agentic-software-factory`**). Tool group ids (`mcp-github`, `mcp-openshift`) are arbitrary but must be unique.
 
 **3. Verify tools are visible:**
 
@@ -213,10 +213,10 @@ The bundled **`call-llama-with-*.sh`** scripts use **`/v1/chat/completions`** an
 
 ```bash
 # GitHub: list repos for a user (username is the first argument)
-export LLAMA_STACK_BASE_URL="https://$(oc get route llamastack -n agentic-demo -o jsonpath='{.spec.host}')"
+export LLAMA_STACK_BASE_URL="https://$(oc get route llamastack -n agentic-software-factory -o jsonpath='{.spec.host}')"
 ./call-llama-with-github.sh octocat
 
-# OpenShift/Kubernetes: e.g. find failed Tekton PipelineRuns in agentic-demo
+# OpenShift/Kubernetes: e.g. find failed Tekton PipelineRuns in agentic-software-factory
 ./call-llama-with-kubernetes.sh
 ```
 
@@ -227,7 +227,7 @@ Optional environment variables:
 | `LLAMA_STACK_BASE_URL` | Hardcoded example Route in script | Override with your Route host (see example below) or `http://127.0.0.1:8321` with port-forward |
 | `LLAMA_STACK_INSECURE` | `1` | Set to `0` to verify TLS certificates |
 | `CHAT_PAYLOAD` | `chat-payload-*.json` | Path to request JSON |
-| `OPENSHIFT_NAMESPACE` | `agentic-demo` | Namespace for `oc exec` |
+| `OPENSHIFT_NAMESPACE` | `agentic-software-factory` | Namespace for `oc exec` |
 | `LLAMASTACK_DEPLOY` | `llamastack` | Deployment name for `oc exec` |
 | `GITHUB_MCP_URL` | `http://github-mcp:8080/` | In-cluster GitHub MCP URL |
 | `KUBERNETES_MCP_URL` | `http://kubernetes-mcp:8080/mcp` | In-cluster Kubernetes MCP URL (streamable HTTP) |
@@ -239,8 +239,8 @@ Progress and tool invocations are printed on **stderr**; JSON chat responses on 
 
 1. **URL mismatch vs connectors** — Re-register the tool group using the **exact** MCP URL from `llamastack-mcp-endpoints` (including a **trailing slash** if present), e.g. **`http://github-mcp:8080/`** not `http://github-mcp:8080`. Streamable HTTP can be sensitive to that. Then retry **`GET /v1/tools?toolgroup_id=mcp-github`**.
 2. **A/B test the connector path** (same URL as `config.yaml` connectors): **`GET /v1beta/connectors/github/tools`** — if this is non-empty but tool-group listing stays empty, the stored **`mcp_endpoint`** on the tool group likely differs from the connector URL.
-3. **Network from the Llama Stack pod:** `oc exec -n agentic-demo deploy/llamastack -- curl -sS -o /dev/null -w "%{http_code}" http://github-mcp:8080/`
-4. **Logs while repeating the request:** `oc logs -n agentic-demo -l app=llama-stack --tail=200` and look for MCP / `list_tools` / connection errors.
+3. **Network from the Llama Stack pod:** `oc exec -n agentic-software-factory deploy/llamastack -- curl -sS -o /dev/null -w "%{http_code}" http://github-mcp:8080/`
+4. **Logs while repeating the request:** `oc logs -n agentic-software-factory -l app=llama-stack --tail=200` and look for MCP / `list_tools` / connection errors.
 
 **4. Agent flows:** If you use features that rely on the **Agents** API, add **`agents`** under **`apis`** in `openshift/config/config.yaml` and redeploy (per [Llama Stack docs](https://llamastack.github.io/docs/) for your distribution version).
 
@@ -258,14 +258,14 @@ Progress and tool invocations are printed on **stderr**; JSON chat responses on 
 | Symptom | Things to check |
 |--------|------------------|
 | `Distribution name not supported` (e.g. for `starter`) | The RHOAI operator only accepts certain `spec.server.distribution.name` values. This repo uses **`distribution.image`** (`registry.redhat.io/rhoai/odh-llama-stack-core-rhel9:v3.4`) so reconciliation does not depend on that list. Upgrade RHOAI if you need newer embedded distribution names. |
-| CR not reconciling / no pods | RHOAI Llama Stack operator **Managed** in `DataScienceCluster`; operator pod running in **`redhat-ods-applications`**; `oc describe llamastackdistribution llamastack -n agentic-demo`. |
+| CR not reconciling / no pods | RHOAI Llama Stack operator **Managed** in `DataScienceCluster`; operator pod running in **`redhat-ods-applications`**; `oc describe llamastackdistribution llamastack -n agentic-software-factory`. |
 | LLM / chat “no tools” | **`connectors` ≠ tool groups.** Register MCP URLs with `llama-stack-client toolgroups register … --provider-id model-context-protocol --mcp-endpoint <url>` (see **MCP tool groups** above), or pass **`tools`** inline in **`/v1/chat/completions`** as in **`chat-payload-*.json`**. Confirm connector reachability with **`GET /v1beta/connectors/{id}/tools`**. For a full tool loop on **0.7.x**, use **`call-llama-with-github.sh`** / **`call-llama-with-kubernetes.sh`**. |
 | MCP tools missing or errors | MCP pods running (**github-mcp** should be **3/3**); URLs in `llamastack-mcp-endpoints` correct; network policies allow egress from Llama Stack to MCP Services; GitHub MCP needs nginx + PAT + flatten sidecars as in `github-mcp.yaml`. Kubernetes MCP RBAC is namespace-scoped—cluster-wide tools (e.g. **`namespaces_list`**) return forbidden unless you widen the `Role`. |
 | **`get_file_contents` returns only `successfully downloaded text file (SHA:…)`** | Llama Stack forwards MCP `type=text` only; GitHub MCP puts the file body in a `resource` block. Confirm **`mcp-flatten`** is running (`oc get pods -l app=github-mcp` → 3/3) and nginx `proxy_pass` targets **`127.0.0.1:8083`**. Without flatten, Scribe evidence verification and agent file reads fail. |
 | **`GET /v1/tools?toolgroup_id=…` returns `[]`** | Parameter **`toolgroup_id`** is correct. Empty **`data`** means MCP listing from the **Llama Stack pod** failed or returned no tools—see **§3** above and pod logs. **`toolgroups list`** only confirms registration, not MCP reachability. Inline **`tools`** in chat payloads work without tool-group registration. |
 | **`/v1/tool-runtime/...` → Not Found** | On **Llama Stack 0.7.x** (RHOAI `odh-llama-stack-core-rhel9:v3.4`), **`/v1/tool-runtime/list-tools`** and **`/v1/tool-runtime/invoke`** are not served over HTTP. Use **`call-llama-with-github.sh`** / **`call-llama-with-kubernetes.sh`**, or invoke MCP **`tools/call`** from a pod that can reach the MCP Service. |
 | **`GET /v1alpha/connectors/...` → Not Found** | On **llama-stack 0.7.x**, connector routes live under **`/v1beta/connectors`** (0.7.1+ may also expose **`/v1/connectors`**). Use **`/v1beta/...`** or **`/v1/...`** instead of **`/v1alpha/...`**. |
-| **`curl` from Llama Stack pod → GitHub MCP “Authorization header is badly formatted”** | Hit the **Service port 8080** (nginx); it injects **`Authorization: Bearer <PAT>`** to the MCP container. **Do not** send a broken client `Authorization` header unless you know nginx still overwrites it. Prefer: **`curl -sS http://github-mcp.agentic-demo.svc:8080/`** with **no** `Authorization` header. If you curl **8082** (MCP only, not exposed by the Service), you must send a valid **`Authorization: Bearer <ghp_…>`** yourself. **Empty or whitespace PAT** in **`github-mcp-pat`** yields **`Bearer `** upstream and the same error—fix the Secret. |
+| **`curl` from Llama Stack pod → GitHub MCP “Authorization header is badly formatted”** | Hit the **Service port 8080** (nginx); it injects **`Authorization: Bearer <PAT>`** to the MCP container. **Do not** send a broken client `Authorization` header unless you know nginx still overwrites it. Prefer: **`curl -sS http://github-mcp.agentic-software-factory.svc:8080/`** with **no** `Authorization` header. If you curl **8082** (MCP only, not exposed by the Service), you must send a valid **`Authorization: Bearer <ghp_…>`** yourself. **Empty or whitespace PAT** in **`github-mcp-pat`** yields **`Bearer `** upstream and the same error—fix the Secret. |
 | **`GET /v1beta/connectors/github` → 500**; nginx logs **`POST /` 400** then **`GET /` 400** (`python-httpx`) | **`GET /v1beta/connectors`** only lists stored connector ids (no MCP call). **`GET …/connectors/{id}`** calls MCP **`initialize`** (**POST /**) and the streamable follow-up (**GET /**)—that matches the nginx access log; **400 is from github-mcp-server**, not nginx generating it. Common causes: (1) **PAT Secret** — value must be a **raw** GitHub token (`ghp_…`, `github_pat_…`, …), **not** prefixed with `Bearer `, not empty; otherwise [ParseAuthorizationHeader](https://github.com/github/github-mcp-server/blob/main/pkg/utils/token.go) returns **400**. (2) **Stray `X-MCP-Tools` / `X-MCP-Toolsets`** headers on the request—invalid tool names produce **400** *unknown tools specified in WithTools*. The sample **`github-mcp.yaml`** clears those headers at nginx. Confirm the response body with a repro from a debug pod: **`curl -sv -X POST http://github-mcp:8080/ …`** or check **github-mcp-server** container stderr. HTTP path is **`/v1beta/connectors`** on 0.7.x (OpenAPI prefix `v1beta`), not Kubernetes-style `v1alpha1`. |
 | Same flow but nginx shows **`403`** for **`POST /`** and **`GET /`** | Often **[go-sdk DNS rebinding protection](https://github.com/modelcontextprotocol/go-sdk/blob/main/mcp/streamable.go)**: the MCP server listens on **127.0.0.1** but **`Host`** was the cluster name (**`github-mcp`**, …), so the handler returns **403** *Forbidden: invalid Host header*. **`github-mcp.yaml`** sets **`proxy_set_header Host 127.0.0.1`** on the path nginx → flatten → github-mcp-server and **`X-Forwarded-Host`** to the original name. If you still see **403**, check the response body: **cross-origin / Origin** checks can also forbid; you can set **`MCPGODEBUG=disablecrossoriginprotection=1`** on the **github-mcp-server** container (see go-sdk `mcpgodebug`) as a temporary workaround, or **`MCPGODEBUG=disablelocalhostprotection=1`** if you cannot change nginx. |
 | `llama-stack-client` SSL / certificate errors | CLI has no `--insecure`. Use **`oc port-forward`** to **`http://127.0.0.1:8321`**, or a **Python** `LlamaStackClient(..., http_client=httpx.Client(verify=False))` / **`verify="/path/to/ca.pem"`**, or fix **`curl`** with **`-k`** or **`--cacert`**. |
@@ -273,7 +273,7 @@ Progress and tool invocations are printed on **stderr**; JSON chat responses on 
 | Model not found / vLLM errors | `VLLM_URL` must be reachable from the Llama Stack pod (in-cluster Service URL, not only an external Route). Chat `model` must be **`vllm/<id>`** matching vLLM’s `/v1/models`. Check logs; set `VLLM_TLS_VERIFY=false` on the Deployment if vLLM uses HTTPS with an untrusted CA. |
 | SQLite / disk errors | PVC bound; `SQLITE_STORE_DIR` matches writable path under `/.llama` (set in the CR). |
 | **`responses` API → crash loop (`vector_io` / `files` missing)** | Enabling **`responses`** requires **`vector_io`** (e.g. `inline::faiss` + `ENABLE_FAISS=true`) and **`files`** (`inline::localfs`) providers in `config.yaml`. See `openshift/config/config.yaml`. |
-| **`POST /v1/responses` → 500** (`APIConnectionError` in llamastack logs) | Llama Stack pod has a **stale `VLLM_URL`** env (ConfigMap updated but Deployment not restarted). Confirm `oc exec deploy/llamastack -- printenv VLLM_URL` matches `llamastack-mcp-endpoints`, then `oc rollout restart deployment/llamastack -n agentic-demo`. `deploy/deploy.sh` restarts automatically after gateway apply. |
+| **`POST /v1/responses` → 500** (`APIConnectionError` in llamastack logs) | Llama Stack pod has a **stale `VLLM_URL`** env (ConfigMap updated but Deployment not restarted). Confirm `oc exec deploy/llamastack -- printenv VLLM_URL` matches `llamastack-mcp-endpoints`, then `oc rollout restart deployment/llamastack -n agentic-software-factory`. `deploy/deploy.sh` restarts automatically after gateway apply. |
 | `github-mcp` nginx: conf.d not writable / `client_temp` permission denied | OpenShift random UID vs read-only root; ensure you applied the `emptyDir` + `fsGroup` + `nginxinc/nginx-unprivileged` manifest. Adjust `fsGroup` if your SCC restricts it. |
 
 ## References

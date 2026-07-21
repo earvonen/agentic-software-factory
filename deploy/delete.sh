@@ -17,7 +17,7 @@ if [[ -f "${ROOT}/deploy/.env" ]]; then
   set +a
 fi
 
-NAMESPACE="${OPENSHIFT_NAMESPACE:-agentic-demo}"
+NAMESPACE="${OPENSHIFT_NAMESPACE:-agentic-software-factory}"
 
 if ! command -v oc >/dev/null 2>&1; then
   echo "error: oc not found in PATH" >&2

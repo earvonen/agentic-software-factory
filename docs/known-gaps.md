@@ -76,7 +76,7 @@ kubectl-table + YAML parsing and per-container `pods_log` (same lessons as Fixer
 | ~~**In-pod RBAC for `pods`/`pods/log`**~~ | ~~standalone `deploy/openshift.yaml` Role~~ | **Fixed:** removed; access via Kubernetes MCP SA |
 | ~~**Opened fix PRs instead of RCA issues**~~ | ~~early factory port mirrored Fixer PR flow~~ | **Fixed:** aligned with standalone `c35315b` — issue-only prompts; block PR/code-mutation MCP tools; `create_issue_via_mcp` fallback |
 
-**Assumption:** defaults select `app=redhat-screensaver` in `agentic-demo` targeting
+**Assumption:** defaults select `app=redhat-screensaver` in `agentic-software-factory` targeting
 `earvonen/redhat-screensaver` on branch `test`; override via ConfigMap / `deploy/.env`.
 
 ## Agent network isolation
@@ -84,7 +84,7 @@ kubectl-table + YAML parsing and per-container `pods_log` (same lessons as Fixer
 Agents have **no direct GitHub client code** (no git clone/push; GitHub only via Llama Stack). Optional egress hardening lives in `deploy/agent-network-policies.yaml` (DNS 53+5353 + TCP **8321** in-namespace). **Not applied by `deploy/deploy.sh`** — apply manually when desired:
 
 ```bash
-oc apply -f deploy/agent-network-policies.yaml -n agentic-demo
+oc apply -f deploy/agent-network-policies.yaml -n agentic-software-factory
 ```
 
 | Gap | Location | Fix direction |

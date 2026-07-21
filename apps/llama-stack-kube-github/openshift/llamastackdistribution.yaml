@@ -4,7 +4,7 @@ apiVersion: llamastack.io/v1alpha1
 kind: LlamaStackDistribution
 metadata:
   name: llamastack
-  namespace: agentic-demo
+  namespace: agentic-software-factory
 spec:
   replicas: 1
   server:

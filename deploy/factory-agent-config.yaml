@@ -12,4 +12,4 @@ data:
   # LLAMA_STACK_MODEL_ID: "vllm/MiniMax-M2.7"
   FACTORY_GIT_CLONE_URL: "https://github.com/earvonen/redhat-screensaver.git"
   FACTORY_GIT_BRANCH: "test"
-  FACTORY_WATCH_NAMESPACE: "agentic-demo"
+  FACTORY_WATCH_NAMESPACE: "agentic-software-factory"

@@ -66,7 +66,7 @@ def main() -> None:
                     "(annotations, params, or related Pipeline spec). "
                     "Then retrieve logs from the relevant failed Pods. "
                     "If API access is namespace-scoped (typical for the bundled kubernetes-mcp Role), "
-                    "limit listing to namespaces you can read (e.g. agentic-demo)."
+                    "limit listing to namespaces you can read (e.g. agentic-software-factory)."
                 ),
             }
         ],

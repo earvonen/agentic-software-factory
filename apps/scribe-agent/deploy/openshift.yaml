@@ -48,7 +48,7 @@ spec:
       serviceAccountName: scribe-agent
       containers:
         - name: scribe-agent
-          image: image-registry.openshift-image-registry.svc:5000/agentic-demo/scribe-agent:latest
+          image: image-registry.openshift-image-registry.svc:5000/agentic-software-factory/scribe-agent:latest
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false

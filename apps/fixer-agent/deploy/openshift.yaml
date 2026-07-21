@@ -42,7 +42,7 @@ spec:
       serviceAccountName: fixer-agent
       containers:
         - name: fixer-agent
-          image: image-registry.openshift-image-registry.svc:5000/agentic-demo/fixer-agent:latest
+          image: image-registry.openshift-image-registry.svc:5000/agentic-software-factory/fixer-agent:latest
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false

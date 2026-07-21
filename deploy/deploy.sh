@@ -490,7 +490,7 @@ build_rummager_agent_image() {
 load_deploy_env
 require_oc
 
-NAMESPACE="${OPENSHIFT_NAMESPACE:-agentic-demo}"
+NAMESPACE="${OPENSHIFT_NAMESPACE:-agentic-software-factory}"
 GITHUB_PAT="${GITHUB_PAT:-${GITHUB_PERSONAL_ACCESS_TOKEN:-}}"
 VLLM_URL="${VLLM_URL:-}"
 VLLM_API_TOKEN="${VLLM_API_TOKEN:-fake}"

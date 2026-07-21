@@ -401,7 +401,7 @@ def run_forever(settings: Settings, state: StateStore) -> None:
                 logger.exception(
                     "Poll iteration failed (Llama Stack /v1/responses returned 500 — "
                     "often stale VLLM_URL on the llamastack pod; restart with "
-                    "'oc rollout restart deployment/llamastack -n agentic-demo')"
+                    "'oc rollout restart deployment/llamastack -n agentic-software-factory')"
                 )
             else:
                 logger.exception("Poll iteration failed")

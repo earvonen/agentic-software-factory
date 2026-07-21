@@ -36,7 +36,7 @@ spec:
       serviceAccountName: review-agent
       containers:
         - name: review-agent
-          image: image-registry.openshift-image-registry.svc:5000/agentic-demo/review-agent:latest
+          image: image-registry.openshift-image-registry.svc:5000/agentic-software-factory/review-agent:latest
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false

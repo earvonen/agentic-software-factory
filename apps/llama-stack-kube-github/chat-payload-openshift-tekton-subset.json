@@ -3,7 +3,7 @@
   "messages": [
     {
       "role": "user",
-      "content": "List all the pods in the agentic-demo namespace."
+      "content": "List all the pods in the agentic-software-factory namespace."
     }
   ],
   "tool_choice": "auto",

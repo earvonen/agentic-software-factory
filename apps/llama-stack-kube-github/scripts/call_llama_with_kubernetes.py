@@ -18,8 +18,8 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PAYLOAD = ROOT / "chat-payload-openshift-tekton-subset.json"
-DEFAULT_BASE_URL = "https://llamastack-agentic-demo.apps.dgx.eu.arrow.lab"
-DEFAULT_NAMESPACE = "agentic-demo"
+DEFAULT_BASE_URL = "https://llamastack-agentic-software-factory.apps.dgx.eu.arrow.lab"
+DEFAULT_NAMESPACE = "agentic-software-factory"
 DEFAULT_DEPLOY = "llamastack"
 DEFAULT_K8S_MCP = "http://kubernetes-mcp:8080/mcp"
 

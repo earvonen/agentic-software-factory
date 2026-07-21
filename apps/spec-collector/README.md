@@ -56,7 +56,7 @@ Manifests under `deploy/`:
 | `route.yaml` | Edge TLS Route |
 
 ```bash
-oc get route spec-collector -n agentic-demo -o jsonpath='{.spec.host}{"\n"}'
+oc get route spec-collector -n agentic-software-factory -o jsonpath='{.spec.host}{"\n"}'
 ```
 
 ## Factory integration

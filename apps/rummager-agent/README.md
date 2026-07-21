@@ -21,7 +21,7 @@ There is **no** Kubernetes Python client and **no** git clone — only an empty 
 ## Prerequisites
 
 - Llama Stack with **mcp-github** and **mcp-openshift** connectors.
-- Target app pods labeled as configured (sample: `app=redhat-screensaver` in `agentic-demo`).
+- Target app pods labeled as configured (sample: `app=redhat-screensaver` in `agentic-software-factory`).
 - `RUMMAGER_GIT_REPOSITORY` (`owner/repo`) or `FACTORY_GIT_CLONE_URL`, plus `RUMMAGER_GIT_BRANCH` / `FACTORY_GIT_BRANCH` for MCP code refs.
 
 ## Configuration

@@ -39,7 +39,7 @@ spec:
       serviceAccountName: rummager-agent
       containers:
         - name: rummager-agent
-          image: image-registry.openshift-image-registry.svc:5000/agentic-demo/rummager-agent:latest
+          image: image-registry.openshift-image-registry.svc:5000/agentic-software-factory/rummager-agent:latest
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false

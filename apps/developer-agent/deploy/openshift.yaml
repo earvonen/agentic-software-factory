@@ -38,7 +38,7 @@ spec:
       serviceAccountName: developer-agent
       containers:
         - name: developer-agent
-          image: image-registry.openshift-image-registry.svc:5000/agentic-demo/developer-agent:latest
+          image: image-registry.openshift-image-registry.svc:5000/agentic-software-factory/developer-agent:latest
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false

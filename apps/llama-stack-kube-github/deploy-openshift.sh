@@ -4,7 +4,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-NAMESPACE="${OPENSHIFT_NAMESPACE:-agentic-demo}"
+NAMESPACE="${OPENSHIFT_NAMESPACE:-agentic-software-factory}"
 KUSTOMIZE_DIR="${KUSTOMIZE_DIR:-${ROOT}/openshift}"
 
 if ! command -v oc >/dev/null 2>&1; then

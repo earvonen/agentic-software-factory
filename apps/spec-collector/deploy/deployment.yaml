@@ -28,7 +28,7 @@ spec:
     spec:
       containers:
         - name: spec-collector
-          image: image-registry.openshift-image-registry.svc:5000/agentic-demo/spec-collector:latest
+          image: image-registry.openshift-image-registry.svc:5000/agentic-software-factory/spec-collector:latest
           imagePullPolicy: Always
           ports:
             - name: http

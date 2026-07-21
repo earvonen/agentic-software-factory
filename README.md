@@ -84,7 +84,7 @@ Size the model server for the model you choose. A common mid-size GPU chat model
 - Node CPU / memory: on the order of **8–16** vCPU and **32–64 GiB** (depends on ServingRuntime / model)
 - Storage: enough for weights (often **tens of GiB**; check the model card)
 
-> **Note:** If `VLLM_URL` points at an endpoint outside the factory namespace, you do not need a GPU node in `agentic-demo`; Llama Stack only needs network reachability to that URL.
+> **Note:** If `VLLM_URL` points at an endpoint outside the factory namespace, you do not need a GPU node in `agentic-software-factory`; Llama Stack only needs network reachability to that URL.
 
 
 ### Minimum software requirements
@@ -94,7 +94,7 @@ Tested with:
 - **Red Hat OpenShift** 4.16 or later
 - **OpenShift AI** 3.4 (RHOAI self-managed)
 - **Llama Stack** 0.7.x via the RHOAI-managed Llama Stack Operator (`registry.redhat.io/rhoai/odh-llama-stack-core-rhel9:v3.4`)
-- **vLLM** serving an OpenAI-compatible `/v1` API reachable from namespace `agentic-demo`
+- **vLLM** serving an OpenAI-compatible `/v1` API reachable from namespace `agentic-software-factory`
 - **Tekton Pipelines** operator (for Fixer agent pipeline monitoring)
 - **GitHub** repository and personal access token for MCP GitHub tools
 - Client tools: `oc` CLI 4.16+, `python3` 3.12+ (for bundled validation scripts), `git`
@@ -109,10 +109,10 @@ Tested with:
 
 **Day-to-day deploy and use (namespace user)**
 
-After the platform prerequisites exist, a regular OpenShift user with permission to create and manage resources in namespace **`agentic-demo`** can deploy and operate the factory without cluster-admin access. That user must be able to:
+After the platform prerequisites exist, a regular OpenShift user with permission to create and manage resources in namespace **`agentic-software-factory`** can deploy and operate the factory without cluster-admin access. That user must be able to:
 
-- Create Deployments, Services, Routes, ConfigMaps, Secrets, and PersistentVolumeClaims in `agentic-demo`
-- Create and view Tekton `PipelineRun` and `TaskRun` objects in `agentic-demo`
+- Create Deployments, Services, Routes, ConfigMaps, Secrets, and PersistentVolumeClaims in `agentic-software-factory`
+- Create and view Tekton `PipelineRun` and `TaskRun` objects in `agentic-software-factory`
 - Push and pull images to the namespace ImageStream (for agent images built in-cluster)
 
 ## Deploy
@@ -123,7 +123,7 @@ Before running the install script, ensure you have:
 
 1. An OpenShift cluster with **OpenShift AI 3.4** installed and the Llama Stack Operator set to **Managed** in your `DataScienceCluster`.
 2. **`oc`** installed and logged in to the target cluster.
-3. **vLLM** (or another OpenAI-compatible endpoint) reachable from `agentic-demo`. Set `VLLM_URL` in `deploy/.env` (preferred) or in `apps/llama-stack-kube-github/openshift/configmap-mcp-endpoints.yaml` if you are applying the gateway overlay by hand.
+3. **vLLM** (or another OpenAI-compatible endpoint) reachable from `agentic-software-factory`. Set `VLLM_URL` in `deploy/.env` (preferred) or in `apps/llama-stack-kube-github/openshift/configmap-mcp-endpoints.yaml` if you are applying the gateway overlay by hand.
 4. A **GitHub personal access token** with scopes required by your GitHub MCP toolsets. `deploy/deploy.sh` creates Secret `github-mcp-pat` from `GITHUB_PAT` in `deploy/.env`—use a raw token value, not a `Bearer` prefix. Factory agents talk only to Llama Stack; GitHub access is via the gateway MCP connector.
 
 ### Installation
@@ -145,7 +145,7 @@ Before running the install script, ensure you have:
    | Variable | Required | Description |
    |----------|----------|-------------|
    | `GITHUB_PAT` | **Yes** | Raw GitHub PAT for `github-mcp-pat` (no `Bearer ` prefix) |
-   | `VLLM_URL` | **Yes** | vLLM OpenAI base URL reachable from `agentic-demo` (must end with `/v1`) |
+   | `VLLM_URL` | **Yes** | vLLM OpenAI base URL reachable from `agentic-software-factory` (must end with `/v1`) |
    | `VLLM_API_TOKEN` | No | vLLM bearer token if enforced (default `fake`) |
    | `BUILD_DEVELOPER_AGENT` | No | Build and push Developer image from `apps/developer-agent` (default `1`) |
    | `BUILD_SPEC_COLLECTOR` | No | Build and push Spec collector image from `apps/spec-collector` (default `1`) |
@@ -188,17 +188,17 @@ Before running the install script, ensure you have:
 1. Confirm core platform pods are running:
 
    ```bash
-   oc get pods,svc,route -n agentic-demo
-   oc get llamastackdistribution -n agentic-demo
+   oc get pods,svc,route -n agentic-software-factory
+   oc get llamastackdistribution -n agentic-software-factory
    ```
 
 2. Open the **spec collector** Route and save a short requirement (you can include multiple features; unrelated lines are ignored):
 
    ```bash
-   oc get route spec-collector -n agentic-demo -o jsonpath='{.spec.host}{"\n"}'
+   oc get route spec-collector -n agentic-software-factory -o jsonpath='{.spec.host}{"\n"}'
    ```
 
-   Type text in the UI and click **Save specification**. Confirm the **Scribe** agent creates one GitHub issue per actionable item (`oc logs -l app=scribe-agent -n agentic-demo`). The UI shows a persistent **AI pipeline input** notice: submissions feed downstream AI agents—verify requirements and review generated issues and code before acting on them.
+   Type text in the UI and click **Save specification**. Confirm the **Scribe** agent creates one GitHub issue per actionable item (`oc logs -l app=scribe-agent -n agentic-software-factory`). The UI shows a persistent **AI pipeline input** notice: submissions feed downstream AI agents—verify requirements and review generated issues and code before acting on them.
 
 3. Point agents at a GitHub application repo and (optionally) deploy that app separately — see [Sample / BYO workload](docs/sample-workload.md). For the sample screensaver:
 
@@ -209,27 +209,27 @@ Before running the install script, ensure you have:
    # (or legacy DEVELOPER_GIT_CLONE_URL / DEVELOPER_GIT_BRANCH)
 
    # Deploy UI from the external repo checkout (not this monorepo):
-   #   cd /path/to/redhat-screensaver && oc apply -f openshift/ -n agentic-demo
+   #   cd /path/to/redhat-screensaver && oc apply -f openshift/ -n agentic-software-factory
    #   … then binary or Tekton build from that tree …
-   oc get route redhat-screensaver -n agentic-demo -o jsonpath='{.spec.host}{"\n"}'
+   oc get route redhat-screensaver -n agentic-software-factory -o jsonpath='{.spec.host}{"\n"}'
    ```
 
-4. Confirm the **Developer** agent opens a pull request for each labeled issue (`oc logs -l app=developer-agent -n agentic-demo`).
+4. Confirm the **Developer** agent opens a pull request for each labeled issue (`oc logs -l app=developer-agent -n agentic-software-factory`).
 
-5. Confirm the **Review** agent merges each PR that matches its linked issue (`oc logs -l app=review-agent -n agentic-demo`). A multi-feature note should produce multiple issues and PRs; Review processes them independently.
+5. Confirm the **Review** agent merges each PR that matches its linked issue (`oc logs -l app=review-agent -n agentic-software-factory`). A multi-feature note should produce multiple issues and PRs; Review processes them independently.
 
-6. Break the configured Tekton `Pipeline` (e.g. push a failing commit) and confirm the **Fixer** agent picks up the failed `PipelineRun` and opens (or dry-runs, if `FIXER_DRY_RUN_NO_PR=true`) a fix pull request (`oc logs -l app=fixer-agent -n agentic-demo`).
+6. Break the configured Tekton `Pipeline` (e.g. push a failing commit) and confirm the **Fixer** agent picks up the failed `PipelineRun` and opens (or dry-runs, if `FIXER_DRY_RUN_NO_PR=true`) a fix pull request (`oc logs -l app=fixer-agent -n agentic-software-factory`).
 
 7. Run bundled Llama Stack + MCP smoke tests:
 
    ```bash
    cd apps/llama-stack-kube-github
-   export LLAMA_STACK_BASE_URL="https://$(oc get route llamastack -n agentic-demo -o jsonpath='{.spec.host}')"
+   export LLAMA_STACK_BASE_URL="https://$(oc get route llamastack -n agentic-software-factory -o jsonpath='{.spec.host}')"
    ./call-llama-with-github.sh YOUR_GITHUB_USERNAME
    ./call-llama-with-kubernetes.sh
    ```
 
-8. Confirm the **Rummager** agent files a GitHub issue when error lines appear in demo application logs (queried via **Kubernetes MCP** through the gateway; `oc logs -l app=rummager-agent -n agentic-demo`).
+8. Confirm the **Rummager** agent files a GitHub issue when error lines appear in demo application logs (queried via **Kubernetes MCP** through the gateway; `oc logs -l app=rummager-agent -n agentic-software-factory`).
 
 ### Delete
 
@@ -237,7 +237,7 @@ To remove the quickstart:
 
 ```bash
 ./deploy/delete.sh
-# or: OPENSHIFT_NAMESPACE=agentic-demo oc delete namespace agentic-demo
+# or: OPENSHIFT_NAMESPACE=agentic-software-factory oc delete namespace agentic-software-factory
 ```
 
 This removes all factory workloads in that namespace (agents, demo app, Llama Stack distribution, MCP Deployments, Routes, PVCs, and Tekton resources).

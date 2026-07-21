@@ -6,15 +6,15 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: kubernetes-mcp
-  namespace: agentic-demo
+  namespace: agentic-software-factory
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: kubernetes-mcp-namespace-reader
-  namespace: agentic-demo
+  namespace: agentic-software-factory
 rules:
-  # Read-only within agentic-demo; widen verbs/resources if your MCP tools require writes or cluster scope.
+  # Read-only within agentic-software-factory; widen verbs/resources if your MCP tools require writes or cluster scope.
   - apiGroups: ["", "apps", "batch", "networking.k8s.io", "rbac.authorization.k8s.io", "route.openshift.io", "tekton.dev"]
     resources: ["*"]
     verbs: ["get", "list", "watch"]
@@ -23,7 +23,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: kubernetes-mcp-namespace-reader
-  namespace: agentic-demo
+  namespace: agentic-software-factory
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -31,13 +31,13 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: kubernetes-mcp
-    namespace: agentic-demo
+    namespace: agentic-software-factory
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: kubernetes-mcp
-  namespace: agentic-demo
+  namespace: agentic-software-factory
   labels:
     app: kubernetes-mcp
 spec:
@@ -53,7 +53,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: kubernetes-mcp
-  namespace: agentic-demo
+  namespace: agentic-software-factory
   labels:
     app: kubernetes-mcp
 spec:
