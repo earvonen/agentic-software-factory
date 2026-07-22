@@ -265,7 +265,7 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 │   └── env.example                # Copy to deploy/.env (gitignored)
 ├── docs/
 │   ├── images/                    # Architecture diagrams and screenshots
-│   ├── known-gaps.md              # Architecture status and publication checklist
+│   ├── known-gaps.md              # Level 2 catalog backlog / remaining gaps
 │   └── sample-workload.md         # BYO / external sample GitHub app
 ├── LICENSE
 └── README.md
