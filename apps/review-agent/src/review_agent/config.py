@@ -36,6 +36,22 @@ class Settings(BaseSettings):
     )
 
     poll_interval_seconds: int = Field(60, validation_alias="REVIEW_POLL_INTERVAL_SECONDS")
+    event_handoff: bool = Field(
+        False,
+        validation_alias="FACTORY_EVENT_HANDOFF",
+        description=(
+            "When true, listen for HTTP handoff notifies and do not poll GitHub for PRs "
+            "(avoids token-burning list calls)."
+        ),
+    )
+    handoff_listen_host: str = Field(
+        "0.0.0.0",
+        validation_alias="REVIEW_HANDOFF_LISTEN_HOST",
+    )
+    handoff_port: int = Field(
+        8090,
+        validation_alias=AliasChoices("REVIEW_HANDOFF_PORT", "FACTORY_HANDOFF_PORT"),
+    )
     state_file_path: str = Field(
         "/tmp/review-agent-state.json",
         validation_alias="REVIEW_STATE_FILE",
@@ -114,7 +130,7 @@ class Settings(BaseSettings):
     def tool_group_id_list(self) -> list[str]:
         return [x.strip() for x in self.tool_group_ids.split(",") if x.strip()]
 
-    @field_validator("poll_interval_seconds", "max_llm_iterations")
+    @field_validator("poll_interval_seconds", "handoff_port", "max_llm_iterations")
     @classmethod
     def _positive(cls, v: int) -> int:
         if v < 1:

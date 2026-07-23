@@ -16,6 +16,7 @@ data:
   SCRIBE_TOOL_GROUP_IDS: "mcp-github"
   SCRIBE_AGENT_IMPLEMENTATION_LABEL: "agent"
   # SCRIBE_MCP_CREATE_ISSUE_TOOL: "issue_write"
+  # DEVELOPER_HANDOFF_URL defaults to http://developer-agent:8090/handoff when FACTORY_EVENT_HANDOFF=true
 ---
 apiVersion: apps/v1
 kind: Deployment

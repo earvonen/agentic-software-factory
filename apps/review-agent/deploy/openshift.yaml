@@ -19,6 +19,18 @@ data:
   REVIEW_MERGE_METHOD: "merge"
   # REVIEW_DRY_RUN_NO_MERGE: "true"
 ---
+apiVersion: v1
+kind: Service
+metadata:
+  name: review-agent
+spec:
+  selector:
+    app: review-agent
+  ports:
+    - name: handoff
+      port: 8090
+      targetPort: handoff
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -38,6 +50,9 @@ spec:
         - name: review-agent
           image: image-registry.openshift-image-registry.svc:5000/agentic-software-factory/review-agent:latest
           imagePullPolicy: Always
+          ports:
+            - name: handoff
+              containerPort: 8090
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

@@ -20,6 +20,20 @@ data:
   DEVELOPER_TOOL_GROUP_IDS: "mcp-github"
   # DEVELOPER_MCP_LIST_ISSUES_TOOL: "list_issues"
   # DEVELOPER_MCP_CREATE_PULL_REQUEST_TOOL: "create_pull_request"
+  # DEVELOPER_MCP_ISSUE_READ_TOOL: "issue_read"
+  # REVIEW_HANDOFF_URL defaults to http://review-agent:8090/handoff when FACTORY_EVENT_HANDOFF=true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: developer-agent
+spec:
+  selector:
+    app: developer-agent
+  ports:
+    - name: handoff
+      port: 8090
+      targetPort: handoff
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -40,6 +54,9 @@ spec:
         - name: developer-agent
           image: image-registry.openshift-image-registry.svc:5000/agentic-software-factory/developer-agent:latest
           imagePullPolicy: Always
+          ports:
+            - name: handoff
+              containerPort: 8090
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

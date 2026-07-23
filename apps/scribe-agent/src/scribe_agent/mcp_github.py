@@ -171,6 +171,26 @@ def _extract_issue_url_from_parsed(parsed: Any) -> str | None:
     return None
 
 
+def _extract_issue_number_from_parsed(parsed: Any) -> int | None:
+    if isinstance(parsed, dict):
+        n = parsed.get("number")
+        if isinstance(n, int) and n >= 1:
+            return n
+        for k in ("issue", "data", "result"):
+            if k in parsed:
+                found = _extract_issue_number_from_parsed(parsed[k])
+                if found is not None:
+                    return found
+    return None
+
+
+def _extract_issue_number_from_url(url: str) -> int | None:
+    m = re.search(r"/issues/(\d+)", url, re.I)
+    if not m:
+        return None
+    return int(m.group(1))
+
+
 def _file_text_from_mcp_payload(text: str) -> str:
     """Best-effort decode of GitHub MCP get_file_contents output to UTF-8 source text."""
     stripped = text.strip()
@@ -249,7 +269,7 @@ def create_issue_via_mcp(
     title: str,
     body: str,
     labels: list[str],
-) -> str:
+) -> tuple[str, int | None]:
     tool = settings.mcp_create_issue_tool.strip()
     if not tool:
         raise ValueError("SCRIBE_MCP_CREATE_ISSUE_TOOL must be non-empty")
@@ -296,10 +316,15 @@ def create_issue_via_mcp(
     if _response_looks_like_tool_failure(text):
         raise RuntimeError(text.strip())
     parsed = parse_json_loose(text)
+    url: str | None = None
+    number: int | None = None
     if parsed is not None:
         url = _extract_issue_url_from_parsed(parsed)
-        if url:
-            return url
-    if text.strip().startswith("http"):
-        return text.strip().split()[0]
-    return text.strip() or "(MCP returned no issue URL; check tool output)"
+        number = _extract_issue_number_from_parsed(parsed)
+    if not url and text.strip().startswith("http"):
+        url = text.strip().split()[0]
+    if not url:
+        url = text.strip() or "(MCP returned no issue URL; check tool output)"
+    if number is None:
+        number = _extract_issue_number_from_url(url)
+    return url, number

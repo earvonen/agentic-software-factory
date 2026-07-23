@@ -246,13 +246,17 @@ apply_factory_agent_config() {
   local watch_ns="${FACTORY_WATCH_NAMESPACE:-${OPENSHIFT_NAMESPACE:-${namespace}}}"
   local model_id="${LLAMA_STACK_MODEL_ID:-}"
   local llama_url="${LLAMA_STACK_BASE_URL:-}"
+  local event_handoff="${FACTORY_EVENT_HANDOFF:-}"
+  local handoff_port="${FACTORY_HANDOFF_PORT:-}"
 
   _patch_configmap_data "${manifest}" "${tmp}" \
     "FACTORY_GIT_CLONE_URL=${clone_url}" \
     "FACTORY_GIT_BRANCH=${branch}" \
     "FACTORY_WATCH_NAMESPACE=${watch_ns}" \
     "LLAMA_STACK_MODEL_ID=${model_id}" \
-    "LLAMA_STACK_BASE_URL=${llama_url}"
+    "LLAMA_STACK_BASE_URL=${llama_url}" \
+    "FACTORY_EVENT_HANDOFF=${event_handoff}" \
+    "FACTORY_HANDOFF_PORT=${handoff_port}"
 
   echo "==> Applying shared factory-agent-config" >&2
   # Server-side apply so ConfigMap data is fully replaced (drops stale keys from older deploys).
@@ -301,7 +305,8 @@ apply_scribe_agent() {
   _patch_configmap_data "${manifest}" "${tmp}" \
     "SCRIBE_AGENT_IMPLEMENTATION_LABEL=${SCRIBE_AGENT_IMPLEMENTATION_LABEL:-}" \
     "SCRIBE_GIT_CLONE_URL=${SCRIBE_GIT_CLONE_URL:-}" \
-    "SCRIBE_GIT_BRANCH=${SCRIBE_GIT_BRANCH:-}"
+    "SCRIBE_GIT_BRANCH=${SCRIBE_GIT_BRANCH:-}" \
+    "DEVELOPER_HANDOFF_URL=${DEVELOPER_HANDOFF_URL:-}"
 
   echo "==> Applying Scribe agent manifests" >&2
   oc apply --server-side --force-conflicts -f "${tmp}" -n "${namespace}"
@@ -337,7 +342,8 @@ apply_developer_agent() {
 
   # DEVELOPER_GIT_* feed factory-agent-config; only issue label stays here by default.
   _patch_configmap_data "${manifest}" "${tmp}" \
-    "DEVELOPER_ISSUE_LABEL=${DEVELOPER_ISSUE_LABEL:-}"
+    "DEVELOPER_ISSUE_LABEL=${DEVELOPER_ISSUE_LABEL:-}" \
+    "REVIEW_HANDOFF_URL=${REVIEW_HANDOFF_URL:-}"
 
   echo "==> Applying Developer agent manifests" >&2
   oc apply --server-side --force-conflicts -f "${tmp}" -n "${namespace}"

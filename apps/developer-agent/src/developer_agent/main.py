@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
 import shutil
@@ -17,9 +16,12 @@ from developer_agent.connector_tools import (
     resolve_connector,
 )
 from developer_agent.git_repo import GitSource, git_source_from_clone_url
+from developer_agent.handoff_client import notify_handoff
+from developer_agent.handoff_server import HandoffQueue, start_handoff_server
 from developer_agent.mcp_github import (
     GitHubIssue,
     create_pull_request_via_mcp,
+    get_issue_via_mcp,
     list_open_labeled_issues_via_mcp,
 )
 from developer_agent.llama_tools import run_tool_assisted_fix
@@ -145,6 +147,31 @@ def _extract_pr_url(text: str) -> str | None:
     return m.group(0) if m else None
 
 
+def _extract_pr_number(url: str | None) -> int | None:
+    if not url:
+        return None
+    m = re.search(r"/pull/(\d+)", url, re.I)
+    if not m:
+        return None
+    return int(m.group(1))
+
+
+def _maybe_notify_review(settings: Settings, pr_url: str | None) -> None:
+    if not settings.event_handoff:
+        return
+    pr_number = _extract_pr_number(pr_url)
+    if pr_number is None:
+        logger.warning(
+            "Event handoff on but no PR number to notify Review (pr_url=%r)",
+            pr_url,
+        )
+        return
+    notify_handoff(
+        settings.review_handoff_url,
+        {"kind": "pull", "number": pr_number},
+    )
+
+
 def _build_user_prompt(
     issue: GitHubIssue,
     repo_path: Path,
@@ -194,7 +221,7 @@ def process_github_issue(
     src: GitSource,
     issue: GitHubIssue,
     issue_key: str,
-) -> None:
+) -> str | None:
     ws = Path(settings.workspace_root) / issue_key
     if ws.exists():
         shutil.rmtree(ws)
@@ -246,7 +273,7 @@ def process_github_issue(
                 "title": issue.title,
             },
         )
-        return
+        return None
 
     logger.info("Model finished with summary (excerpt): %s", llm_summary[:2000])
 
@@ -299,33 +326,17 @@ def process_github_issue(
             "pr_via": pr_via,
         },
     )
+    _maybe_notify_review(settings, pr_url)
+    return pr_url
 
 
-def run_forever(settings: Settings, state: StateStore) -> None:
-    src = git_source_from_clone_url(settings.git_clone_url, settings.git_branch)
-    if not src:
-        raise RuntimeError(
-            "Could not derive GitHub owner/repo from DEVELOPER_GIT_CLONE_URL; check the URL format."
-        )
-
-    client = LlamaStackClient(
-        base_url=settings.llama_stack_base_url,
-        api_key=settings.llama_stack_api_key,
-        timeout=600.0,
-    )
-    model_id: str | None = None
-    while model_id is None:
-        try:
-            _register_mcp_endpoints(client, settings)
-            model_id = _resolve_model_id(client, settings.llama_stack_model_id)
-        except Exception:
-            logger.exception(
-                "Cannot reach Llama Stack at %s; retrying in %ss",
-                settings.llama_stack_base_url,
-                settings.poll_interval_seconds,
-            )
-            time.sleep(settings.poll_interval_seconds)
-
+def _run_poll_loop(
+    settings: Settings,
+    state: StateStore,
+    client: LlamaStackClient,
+    model_id: str,
+    src: GitSource,
+) -> None:
     while True:
         try:
             issues = list_open_labeled_issues_via_mcp(
@@ -409,6 +420,113 @@ def run_forever(settings: Settings, state: StateStore) -> None:
         time.sleep(settings.poll_interval_seconds)
 
 
+def _run_handoff_loop(
+    settings: Settings,
+    state: StateStore,
+    client: LlamaStackClient,
+    model_id: str,
+    src: GitSource,
+) -> None:
+    work_queue = HandoffQueue()
+    start_handoff_server(settings.handoff_listen_host, settings.handoff_port, work_queue)
+    logger.info(
+        "Event handoff enabled: work polling disabled; waiting for POSTs on %s:%s/handoff "
+        "(will notify Review at %s after PRs)",
+        settings.handoff_listen_host,
+        settings.handoff_port,
+        settings.review_handoff_url,
+    )
+
+    while True:
+        work = work_queue.get()
+        if work.kind != "issue":
+            logger.warning(
+                "Ignoring handoff kind=%r number=%s (Developer expects kind=issue)",
+                work.kind,
+                work.number,
+            )
+            continue
+
+        issue_key = str(work.number)
+        if state.is_issue_processed(issue_key):
+            logger.info("Handoff issue #%s already processed; skipping", work.number)
+            continue
+
+        try:
+            issue = get_issue_via_mcp(
+                client,
+                settings,
+                model_id,
+                src.owner,
+                src.repo,
+                work.number,
+            )
+            if not _issue_matches_repo(issue, src.owner, src.repo):
+                logger.warning(
+                    "Handoff issue #%s repository does not match configured %s/%s (url=%s)",
+                    issue.number,
+                    src.owner,
+                    src.repo,
+                    issue.html_url,
+                )
+                continue
+            logger.info(
+                "Handoff: processing issue #%s: %s",
+                issue.number,
+                issue.title[:120],
+            )
+            process_github_issue(
+                settings,
+                state,
+                client,
+                model_id,
+                src,
+                issue,
+                issue_key,
+            )
+        except Exception as exc:
+            if type(exc).__name__ == "InternalServerError":
+                logger.exception(
+                    "Handoff processing failed for issue #%s (Llama Stack /v1/responses "
+                    "returned 500 — often stale VLLM_URL on the llamastack pod; restart with "
+                    "'oc rollout restart deployment/llamastack -n agentic-software-factory')",
+                    work.number,
+                )
+            else:
+                logger.exception("Handoff processing failed for issue #%s", work.number)
+
+
+def run_forever(settings: Settings, state: StateStore) -> None:
+    src = git_source_from_clone_url(settings.git_clone_url, settings.git_branch)
+    if not src:
+        raise RuntimeError(
+            "Could not derive GitHub owner/repo from DEVELOPER_GIT_CLONE_URL; check the URL format."
+        )
+
+    client = LlamaStackClient(
+        base_url=settings.llama_stack_base_url,
+        api_key=settings.llama_stack_api_key,
+        timeout=600.0,
+    )
+    model_id: str | None = None
+    while model_id is None:
+        try:
+            _register_mcp_endpoints(client, settings)
+            model_id = _resolve_model_id(client, settings.llama_stack_model_id)
+        except Exception:
+            logger.exception(
+                "Cannot reach Llama Stack at %s; retrying in %ss",
+                settings.llama_stack_base_url,
+                settings.poll_interval_seconds,
+            )
+            time.sleep(settings.poll_interval_seconds)
+
+    if settings.event_handoff:
+        _run_handoff_loop(settings, state, client, model_id, src)
+    else:
+        _run_poll_loop(settings, state, client, model_id, src)
+
+
 def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
@@ -420,6 +538,11 @@ def main() -> None:
         logger.warning(
             "GITHUB_TOKEN is set but ignored: Developer has no direct GitHub network access; "
             "use GitHub MCP via Llama Stack only"
+        )
+    if settings.event_handoff:
+        logger.info(
+            "FACTORY_EVENT_HANDOFF=true: work polling disabled; HTTP handoff on port %s",
+            settings.handoff_port,
         )
     state = StateStore(settings.state_file_path)
     run_forever(settings, state)

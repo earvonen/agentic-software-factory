@@ -41,6 +41,27 @@ class Settings(BaseSettings):
     )
 
     poll_interval_seconds: int = Field(120, validation_alias="DEVELOPER_POLL_INTERVAL_SECONDS")
+    event_handoff: bool = Field(
+        False,
+        validation_alias="FACTORY_EVENT_HANDOFF",
+        description=(
+            "When true, listen for HTTP handoff notifies and do not poll GitHub for issues "
+            "(avoids token-burning list calls)."
+        ),
+    )
+    handoff_listen_host: str = Field(
+        "0.0.0.0",
+        validation_alias="DEVELOPER_HANDOFF_LISTEN_HOST",
+    )
+    handoff_port: int = Field(
+        8090,
+        validation_alias=AliasChoices("DEVELOPER_HANDOFF_PORT", "FACTORY_HANDOFF_PORT"),
+    )
+    review_handoff_url: str = Field(
+        "http://review-agent:8090/handoff",
+        validation_alias="REVIEW_HANDOFF_URL",
+        description="POST target to wake Review after a PR is created (used when event_handoff is true).",
+    )
     state_file_path: str = Field(
         "/tmp/developer-agent-state.json",
         validation_alias="DEVELOPER_STATE_FILE",
@@ -65,6 +86,16 @@ class Settings(BaseSettings):
         None,
         description="Optional JSON object merged into list-issues MCP kwargs (override param names/values)",
         validation_alias="DEVELOPER_MCP_LIST_ISSUES_EXTRA_JSON",
+    )
+    mcp_issue_read_tool: str = Field(
+        "issue_read",
+        description="MCP tool used to fetch a single issue by number (event handoff mode)",
+        validation_alias="DEVELOPER_MCP_ISSUE_READ_TOOL",
+    )
+    mcp_issue_read_extra_json: str | None = Field(
+        None,
+        description="Optional JSON object merged into issue-read MCP kwargs",
+        validation_alias="DEVELOPER_MCP_ISSUE_READ_EXTRA_JSON",
     )
     mcp_create_pull_request_tool: str = Field(
         "create_pull_request",
@@ -116,6 +147,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "poll_interval_seconds",
+        "handoff_port",
         "max_llm_iterations",
         "max_tool_output_chars",
         "max_chat_history_chars",
