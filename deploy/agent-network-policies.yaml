@@ -54,6 +54,33 @@ spec:
       ports:
         - protocol: TCP
           port: 8321
+    # Event handoff → Review (when FACTORY_EVENT_HANDOFF=true)
+    - to:
+        - podSelector:
+            matchLabels:
+              app: review-agent
+      ports:
+        - protocol: TCP
+          port: 8090
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: developer-agent-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app: developer-agent
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: scribe-agent
+      ports:
+        - protocol: TCP
+          port: 8090
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -97,6 +124,14 @@ spec:
       ports:
         - protocol: TCP
           port: 8321
+    # Event handoff → Developer (when FACTORY_EVENT_HANDOFF=true)
+    - to:
+        - podSelector:
+            matchLabels:
+              app: developer-agent
+      ports:
+        - protocol: TCP
+          port: 8090
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -140,6 +175,25 @@ spec:
       ports:
         - protocol: TCP
           port: 8321
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: review-agent-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app: review-agent
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: developer-agent
+      ports:
+        - protocol: TCP
+          port: 8090
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

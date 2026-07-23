@@ -283,6 +283,68 @@ def list_open_labeled_issues_via_mcp(
     return issues
 
 
+def get_issue_via_mcp(
+    client: LlamaStackClient,
+    settings: Settings,
+    model_id: str,
+    owner: str,
+    repo: str,
+    issue_number: int,
+) -> GitHubIssue:
+    """Fetch a single issue by number via GitHub MCP (used in event-handoff mode)."""
+    tool = settings.mcp_issue_read_tool.strip()
+    if not tool:
+        raise ValueError("DEVELOPER_MCP_ISSUE_READ_TOOL must be non-empty")
+
+    kwargs: dict[str, Any] = {
+        "method": "get",
+        "owner": owner,
+        "repo": repo,
+        "issue_number": issue_number,
+    }
+    if settings.mcp_issue_read_extra_json:
+        extra = json.loads(settings.mcp_issue_read_extra_json)
+        if not isinstance(extra, dict):
+            raise ValueError("DEVELOPER_MCP_ISSUE_READ_EXTRA_JSON must be a JSON object")
+        kwargs.update(extra)
+
+    connector = _github_connector(client, settings)
+    if not connector:
+        raise RuntimeError("No GitHub connector is registered with Llama Stack")
+
+    prompt = (
+        f"Get GitHub issue #{issue_number} for repository {owner}/{repo}. "
+        f"Call the {tool} tool with these arguments: {json.dumps(kwargs)}"
+    )
+    response = _invoke_mcp_tool_via_responses(client, connector, model_id, tool, prompt)
+    issues = _issues_from_responses(response, tool)
+    for issue in issues:
+        if issue.number == issue_number:
+            return issue
+
+    text = _first_mcp_output_text(_collect_mcp_call_outputs(response, tool))
+    parsed = _parse_json_loose(text)
+    if isinstance(parsed, dict) and _looks_like_github_issue_dict(parsed):
+        if parsed.get("pull_request"):
+            raise RuntimeError(f"#{issue_number} refers to a pull request, not an issue")
+        num = parsed.get("number")
+        if isinstance(num, int) and num == issue_number:
+            title = parsed.get("title") or ""
+            body = parsed.get("body")
+            if body is not None and not isinstance(body, str):
+                body = str(body)
+            return GitHubIssue(
+                number=num,
+                title=str(title),
+                body=body,
+                html_url=str(parsed.get("html_url") or ""),
+            )
+
+    raise RuntimeError(
+        f"Could not parse issue #{issue_number} from {tool} output: {(text or '')[:500]!r}"
+    )
+
+
 def _extract_pr_url_from_parsed(parsed: Any) -> str | None:
     if isinstance(parsed, dict):
         if "html_url" in parsed and isinstance(parsed["html_url"], str):

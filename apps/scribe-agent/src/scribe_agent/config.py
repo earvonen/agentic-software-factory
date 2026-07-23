@@ -43,6 +43,19 @@ class Settings(BaseSettings):
     )
 
     poll_interval_seconds: int = Field(60, validation_alias="SCRIBE_POLL_INTERVAL_SECONDS")
+    event_handoff: bool = Field(
+        False,
+        validation_alias="FACTORY_EVENT_HANDOFF",
+        description=(
+            "When true, POST to Developer after creating agent-labeled issues "
+            "(Developer must also have handoff enabled)."
+        ),
+    )
+    developer_handoff_url: str = Field(
+        "http://developer-agent:8090/handoff",
+        validation_alias="DEVELOPER_HANDOFF_URL",
+        description="POST target to wake Developer after an agent-labeled issue is created.",
+    )
     state_file_path: str = Field(
         "/tmp/scribe-agent-state.json",
         validation_alias="SCRIBE_STATE_FILE",

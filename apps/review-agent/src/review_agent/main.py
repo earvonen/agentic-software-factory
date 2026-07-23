@@ -16,6 +16,7 @@ from review_agent.connector_tools import (
     resolve_connector,
 )
 from review_agent.git_repo import git_source_from_clone_url
+from review_agent.handoff_server import HandoffQueue, start_handoff_server
 from review_agent.issue_refs import extract_linked_issue_numbers
 from review_agent.json_util import parse_json_loose
 from review_agent.llama_tools import run_tool_assisted_fix
@@ -502,6 +503,21 @@ def run_forever(settings: Settings, state: ReviewStateStore) -> None:
 
     gh = GitHubMcpClient(client, settings, model_id)
 
+    if settings.event_handoff:
+        _run_handoff_loop(settings, state, client, model_id, gh, owner, repo)
+    else:
+        _run_poll_loop(settings, state, client, model_id, gh, owner, repo)
+
+
+def _run_poll_loop(
+    settings: Settings,
+    state: ReviewStateStore,
+    client: LlamaStackClient,
+    model_id: str,
+    gh: GitHubMcpClient,
+    owner: str,
+    repo: str,
+) -> None:
     while True:
         try:
             pulls = gh.list_open_pulls(owner, repo, settings.git_branch)
@@ -539,6 +555,50 @@ def run_forever(settings: Settings, state: ReviewStateStore) -> None:
         time.sleep(settings.poll_interval_seconds)
 
 
+def _run_handoff_loop(
+    settings: Settings,
+    state: ReviewStateStore,
+    client: LlamaStackClient,
+    model_id: str,
+    gh: GitHubMcpClient,
+    owner: str,
+    repo: str,
+) -> None:
+    work_queue = HandoffQueue()
+    start_handoff_server(settings.handoff_listen_host, settings.handoff_port, work_queue)
+    logger.info(
+        "Event handoff enabled: work polling disabled; waiting for POSTs on %s:%s/handoff",
+        settings.handoff_listen_host,
+        settings.handoff_port,
+    )
+
+    while True:
+        work = work_queue.get()
+        if work.kind != "pull":
+            logger.warning(
+                "Ignoring handoff kind=%r number=%s (Review expects kind=pull)",
+                work.kind,
+                work.number,
+            )
+            continue
+
+        pr_summary = {"number": work.number}
+        logger.info("Handoff: processing pull request #%s", work.number)
+        try:
+            process_pull(
+                settings,
+                state,
+                client,
+                model_id,
+                gh,
+                owner,
+                repo,
+                pr_summary,
+            )
+        except Exception:
+            logger.exception("Handoff processing failed for PR #%s", work.number)
+
+
 def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
@@ -550,6 +610,11 @@ def main() -> None:
         logger.warning(
             "GITHUB_TOKEN is set but ignored: Review has no direct GitHub network access; "
             "use GitHub MCP via Llama Stack only"
+        )
+    if settings.event_handoff:
+        logger.info(
+            "FACTORY_EVENT_HANDOFF=true: work polling disabled; HTTP handoff on port %s",
+            settings.handoff_port,
         )
     state = ReviewStateStore(settings.state_file_path)
     run_forever(settings, state)

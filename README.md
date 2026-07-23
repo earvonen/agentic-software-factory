@@ -157,6 +157,10 @@ Before running the install script, ensure you have:
    | `FACTORY_GIT_CLONE_URL` | No | Shared target **application** GitHub repo (ConfigMap `factory-agent-config`) |
    | `FACTORY_GIT_BRANCH` | No | Shared target branch |
    | `FACTORY_WATCH_NAMESPACE` | No | Shared namespace for Fixer/Rummager watches (default deploy namespace) |
+   | `FACTORY_EVENT_HANDOFF` | No | When `true`, Scribe→Developer→Review use HTTP handoff; Developer/Review do not poll for work |
+   | `FACTORY_HANDOFF_PORT` | No | Handoff listen/target port (default `8090`) |
+   | `DEVELOPER_HANDOFF_URL` | No | Scribe → Developer notify URL when handoff is on |
+   | `REVIEW_HANDOFF_URL` | No | Developer → Review notify URL when handoff is on |
    | `LLAMA_STACK_MODEL_ID` | No | Optional model pin for all agents (else first model from Llama Stack) |
    | `DEVELOPER_GIT_CLONE_URL` | No | Legacy alias → written into `FACTORY_GIT_CLONE_URL` when unset |
    | `DEVELOPER_GIT_BRANCH` | No | Legacy alias → written into `FACTORY_GIT_BRANCH` when unset |

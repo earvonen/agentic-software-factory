@@ -13,3 +13,6 @@ data:
   FACTORY_GIT_CLONE_URL: "https://github.com/earvonen/redhat-screensaver.git"
   FACTORY_GIT_BRANCH: "test"
   FACTORY_WATCH_NAMESPACE: "agentic-software-factory"
+  # When "true", Developer/Review wait for HTTP handoff (no work polling). Default off.
+  FACTORY_EVENT_HANDOFF: "false"
+  FACTORY_HANDOFF_PORT: "8090"

@@ -18,6 +18,7 @@ from scribe_agent.connector_tools import (
     resolve_connector,
 )
 from scribe_agent.git_repo import GitSource, git_source_from_clone_url
+from scribe_agent.handoff_client import notify_handoff
 from scribe_agent.llama_tools import run_tool_assisted_fix
 from scribe_agent.mcp_github import (
     create_issue_via_mcp,
@@ -351,6 +352,25 @@ def _discover_txt_files(watch: Path, recursive: bool) -> list[Path]:
     )
 
 
+def _maybe_notify_developer(
+    settings: Settings,
+    issue_number: int | None,
+    issue_url: str,
+) -> None:
+    if not settings.event_handoff:
+        return
+    if issue_number is None:
+        logger.warning(
+            "Event handoff on but no issue number to notify Developer (url=%r)",
+            issue_url,
+        )
+        return
+    notify_handoff(
+        settings.developer_handoff_url,
+        {"kind": "issue", "number": issue_number},
+    )
+
+
 def process_text_file(
     settings: Settings,
     state: StateStore,
@@ -513,7 +533,7 @@ def process_text_file(
             created_urls.append(f"(dry-run) {title}")
             continue
         try:
-            url = create_issue_via_mcp(
+            url, issue_number = create_issue_via_mcp(
                 client,
                 settings,
                 model_id,
@@ -525,6 +545,8 @@ def process_text_file(
             )
             created_urls.append(url)
             logger.info("Created issue: %s", url)
+            if labels:
+                _maybe_notify_developer(settings, issue_number, url)
         except Exception:
             logger.exception("create_issue MCP failed for %r", title)
             state.mark_content_processed(
@@ -628,6 +650,11 @@ def main() -> None:
         logger.warning(
             "GITHUB_TOKEN is set but ignored: Scribe has no direct GitHub network access; "
             "use GitHub MCP via Llama Stack only"
+        )
+    if settings.event_handoff:
+        logger.info(
+            "FACTORY_EVENT_HANDOFF=true: will notify Developer at %s after agent-labeled issues",
+            settings.developer_handoff_url,
         )
     state = StateStore(settings.state_file_path)
     run_forever(settings, state)
