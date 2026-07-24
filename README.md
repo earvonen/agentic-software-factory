@@ -131,7 +131,7 @@ Before running the install script, ensure you have:
 1. Clone this repository:
 
    ```bash
-   git clone https://github.com/YOUR_ORG/agentic-software-factory.git
+   git clone https://github.com/rh-ai-quickstart/agentic-software-factory.git
    cd agentic-software-factory
    ```
 
