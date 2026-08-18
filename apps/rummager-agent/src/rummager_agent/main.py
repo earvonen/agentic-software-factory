@@ -13,6 +13,7 @@ from rummager_agent.config import McpRegistration, Settings
 from rummager_agent.connector_tools import list_connectors, resolve_connector
 from rummager_agent.git_repo import GitSource, resolve_git_source
 from rummager_agent.llama_tools import run_tool_assisted_fix
+from rummager_agent.observability import init_mlflow, trace_span
 from rummager_agent.log_detect import excerpt_for_fingerprint, log_has_error_indicators
 from rummager_agent.mcp_github import create_issue_via_mcp, extract_issue_url
 from rummager_agent.mcp_kubernetes import PodLogSnapshot, collect_pod_logs, list_pods_matching_label
@@ -171,9 +172,9 @@ def process_log_incident(
     src: GitSource,
     snapshot: PodLogSnapshot,
     incident_id: str,
-) -> None:
+) -> str | None:
     if state.is_incident_processed(incident_id):
-        return
+        return None
 
     ws = Path(settings.workspace_root) / incident_id
     if ws.exists():
@@ -226,7 +227,7 @@ def process_log_incident(
                 "namespace": snapshot.namespace,
             },
         )
-        return
+        return None
     finally:
         if ws.exists():
             try:
@@ -280,6 +281,7 @@ def process_log_incident(
             "model_summary_excerpt": llm_summary[:8000],
         },
     )
+    return issue_url
 
 
 def run_forever(settings: Settings, state: StateStore) -> None:
@@ -321,35 +323,90 @@ def run_forever(settings: Settings, state: StateStore) -> None:
                 settings.kubernetes_namespace,
             )
             for pod in pods:
-                snapshot = collect_pod_logs(client, settings, model_id, pod)
-                text = snapshot.combined_log
-                if not log_has_error_indicators(
-                    text,
-                    settings.error_substring_list,
-                    settings.compiled_error_regex,
-                ):
-                    continue
+                with trace_span(
+                    "rummager.inspect_pod",
+                    span_type="CHAIN",
+                    inputs={
+                        "pod": pod.name,
+                        "namespace": pod.namespace,
+                    },
+                    pod=pod.name,
+                    namespace=pod.namespace,
+                ) as inspect_trace:
+                    snapshot = collect_pod_logs(client, settings, model_id, pod)
+                    text = snapshot.combined_log
+                    if not log_has_error_indicators(
+                        text,
+                        settings.error_substring_list,
+                        settings.compiled_error_regex,
+                    ):
+                        inspect_trace.set_outputs(
+                            {
+                                "status": "no_error",
+                                "pod": pod.name,
+                                "namespace": pod.namespace,
+                                "incident_triggered": False,
+                            }
+                        )
+                        continue
 
-                excerpt = excerpt_for_fingerprint(text)
-                incident_id = _incident_fingerprint(snapshot.namespace, snapshot.pod_uid, excerpt)
-                if state.is_incident_processed(incident_id):
-                    continue
+                    excerpt = excerpt_for_fingerprint(text)
+                    incident_id = _incident_fingerprint(
+                        snapshot.namespace, snapshot.pod_uid, excerpt
+                    )
+                    if state.is_incident_processed(incident_id):
+                        inspect_trace.set_outputs(
+                            {
+                                "status": "already_processed",
+                                "pod": pod.name,
+                                "namespace": pod.namespace,
+                                "incident_triggered": False,
+                            }
+                        )
+                        continue
 
-                logger.info(
-                    "Error-like log content in %s/%s; starting RCA / issue filing (incident %s…)",
-                    snapshot.namespace,
-                    snapshot.pod_name,
-                    incident_id[:12],
-                )
-                process_log_incident(
-                    settings,
-                    state,
-                    client,
-                    model_id,
-                    src,
-                    snapshot,
-                    incident_id,
-                )
+                    logger.info(
+                        "Error-like log content in %s/%s; starting RCA / issue filing (incident %s…)",
+                        snapshot.namespace,
+                        snapshot.pod_name,
+                        incident_id[:12],
+                    )
+                    with trace_span(
+                        "rummager.process_log_incident",
+                        span_type="AGENT",
+                        inputs={
+                            "pod": snapshot.pod_name,
+                            "namespace": snapshot.namespace,
+                            "incident_id": incident_id[:12],
+                        },
+                        pod=snapshot.pod_name,
+                        namespace=snapshot.namespace,
+                    ) as incident_trace:
+                        issue_url = process_log_incident(
+                            settings,
+                            state,
+                            client,
+                            model_id,
+                            src,
+                            snapshot,
+                            incident_id,
+                        )
+                        incident_outputs: dict[str, str | None] = {
+                            "pod": snapshot.pod_name,
+                            "namespace": snapshot.namespace,
+                        }
+                        if issue_url:
+                            incident_outputs["issue_url"] = issue_url
+                        incident_trace.set_outputs(incident_outputs)
+
+                    inspect_trace.set_outputs(
+                        {
+                            "pod": pod.name,
+                            "namespace": pod.namespace,
+                            "incident_triggered": True,
+                            "issue_url": issue_url,
+                        }
+                    )
         except Exception:
             logger.exception("Poll iteration failed")
 
@@ -363,6 +420,7 @@ def main() -> None:
         stream=sys.stderr,
     )
     settings = Settings()
+    init_mlflow("rummager-agent")
     state = StateStore(settings.state_file_path)
     run_forever(settings, state)
 

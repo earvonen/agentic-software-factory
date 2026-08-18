@@ -7,6 +7,10 @@ from typing import Any
 from llama_stack_client import LlamaStackClient
 
 from review_agent.config import Settings
+from review_agent.observability import (
+    summarize_responses_response,
+    trace_span,
+)
 from review_agent.connector_tools import (
     ConnectorInfo,
     list_connectors,
@@ -98,14 +102,29 @@ def _invoke_mcp_tool_via_responses(
     model_id: str,
     tool: str,
     prompt: str,
+    *,
+    trace: bool = True,
 ) -> Any:
     _require_responses_api(client)
-    response = client.responses.create(
-        model=model_id,
-        input=prompt,
-        tools=[_mcp_tool_for_responses(connector, tool)],
-        temperature=0,
-    )
+    with trace_span(
+        "llama_stack.mcp.invoke",
+        span_type="TOOL",
+        inputs={
+            "tool": tool,
+            "connector_id": connector.connector_id,
+            "prompt": prompt,
+        },
+        tool=tool,
+        connector_id=connector.connector_id,
+        trace=trace,
+    ) as tr:
+        response = client.responses.create(
+            model=model_id,
+            input=prompt,
+            tools=[_mcp_tool_for_responses(connector, tool)],
+            temperature=0,
+        )
+        tr.set_outputs(summarize_responses_response(response))
     logger.info("Llama Stack Responses API completed for tool %r", tool)
     return response
 
@@ -153,10 +172,17 @@ class GitHubMcpClient:
             )
         return connector
 
-    def _call_tool(self, tool_name: str, kwargs: dict[str, Any], prompt: str) -> str:
+    def _call_tool(
+        self,
+        tool_name: str,
+        kwargs: dict[str, Any],
+        prompt: str,
+        *,
+        trace: bool = True,
+    ) -> str:
         connector = self._connector()
         response = _invoke_mcp_tool_via_responses(
-            self._client, connector, self._model_id, tool_name, prompt
+            self._client, connector, self._model_id, tool_name, prompt, trace=trace
         )
         text = _first_mcp_output_text(_collect_mcp_call_outputs(response, tool_name))
         if _response_looks_like_tool_failure(text):
@@ -187,7 +213,7 @@ class GitHubMcpClient:
                 f"List open pull requests for {owner}/{repo} targeting base branch {base_branch!r}. "
                 f"Call the {tool} tool with these arguments: {json.dumps(kwargs)}"
             )
-            text = self._call_tool(tool, kwargs, prompt)
+            text = self._call_tool(tool, kwargs, prompt, trace=False)
             batch = _parse_json_list(text)
             for item in batch:
                 if isinstance(item, dict):

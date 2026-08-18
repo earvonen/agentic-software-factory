@@ -5,6 +5,7 @@ import re
 import shutil
 import sys
 import time
+from typing import Any
 from pathlib import Path
 
 from llama_stack_client import LlamaStackClient
@@ -25,6 +26,7 @@ from developer_agent.mcp_github import (
     list_open_labeled_issues_via_mcp,
 )
 from developer_agent.llama_tools import run_tool_assisted_fix
+from developer_agent.observability import init_mlflow, trace_span
 from developer_agent.state_store import StateStore
 
 logger = logging.getLogger(__name__)
@@ -398,15 +400,33 @@ def _run_poll_loop(
                     issue.number,
                     issue.title[:120],
                 )
-                process_github_issue(
-                    settings,
-                    state,
-                    client,
-                    model_id,
-                    src,
-                    issue,
-                    issue_key,
-                )
+                with trace_span(
+                    "developer.process_issue",
+                    span_type="AGENT",
+                    inputs={
+                        "issue": issue.number,
+                        "title": issue.title[:200],
+                        "repository": f"{src.owner}/{src.repo}",
+                    },
+                    issue=issue.number,
+                    repository=f"{src.owner}/{src.repo}",
+                ) as trace:
+                    pr_url = process_github_issue(
+                        settings,
+                        state,
+                        client,
+                        model_id,
+                        src,
+                        issue,
+                        issue_key,
+                    )
+                    outputs: dict[str, Any] = {
+                        "status": "completed",
+                        "issue": issue.number,
+                    }
+                    if pr_url:
+                        outputs["pull_request"] = pr_url
+                    trace.set_outputs(outputs)
         except Exception as exc:
             if type(exc).__name__ == "InternalServerError":
                 logger.exception(
@@ -453,37 +473,62 @@ def _run_handoff_loop(
             continue
 
         try:
-            issue = get_issue_via_mcp(
-                client,
-                settings,
-                model_id,
-                src.owner,
-                src.repo,
-                work.number,
-            )
-            if not _issue_matches_repo(issue, src.owner, src.repo):
-                logger.warning(
-                    "Handoff issue #%s repository does not match configured %s/%s (url=%s)",
-                    issue.number,
+            with trace_span(
+                "developer.process_issue",
+                span_type="AGENT",
+                inputs={
+                    "issue": work.number,
+                    "repository": f"{src.owner}/{src.repo}",
+                    "handoff": True,
+                },
+                issue=work.number,
+                repository=f"{src.owner}/{src.repo}",
+            ) as trace:
+                issue = get_issue_via_mcp(
+                    client,
+                    settings,
+                    model_id,
                     src.owner,
                     src.repo,
-                    issue.html_url,
+                    work.number,
                 )
-                continue
-            logger.info(
-                "Handoff: processing issue #%s: %s",
-                issue.number,
-                issue.title[:120],
-            )
-            process_github_issue(
-                settings,
-                state,
-                client,
-                model_id,
-                src,
-                issue,
-                issue_key,
-            )
+                if not _issue_matches_repo(issue, src.owner, src.repo):
+                    logger.warning(
+                        "Handoff issue #%s repository does not match configured %s/%s (url=%s)",
+                        issue.number,
+                        src.owner,
+                        src.repo,
+                        issue.html_url,
+                    )
+                    trace.set_outputs(
+                        {
+                            "status": "skipped",
+                            "issue": work.number,
+                            "reason": "repo_mismatch",
+                        }
+                    )
+                else:
+                    logger.info(
+                        "Handoff: processing issue #%s: %s",
+                        issue.number,
+                        issue.title[:120],
+                    )
+                    pr_url = process_github_issue(
+                        settings,
+                        state,
+                        client,
+                        model_id,
+                        src,
+                        issue,
+                        issue_key,
+                    )
+                    outputs: dict[str, Any] = {
+                        "status": "completed",
+                        "issue": issue.number,
+                    }
+                    if pr_url:
+                        outputs["pull_request"] = pr_url
+                    trace.set_outputs(outputs)
         except Exception as exc:
             if type(exc).__name__ == "InternalServerError":
                 logger.exception(
@@ -534,6 +579,7 @@ def main() -> None:
         stream=sys.stderr,
     )
     settings = Settings()
+    init_mlflow("developer-agent")
     if settings.github_token:
         logger.warning(
             "GITHUB_TOKEN is set but ignored: Developer has no direct GitHub network access; "

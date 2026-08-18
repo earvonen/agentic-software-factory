@@ -7,6 +7,11 @@ from typing import Any, Callable
 
 from llama_stack_client import BadRequestError, LlamaStackClient
 
+from scribe_agent.observability import (
+    summarize_responses_request,
+    summarize_responses_response,
+    trace_span,
+)
 from scribe_agent.connector_tools import (
     ConnectorInfo,
     list_connector_tools,
@@ -293,7 +298,22 @@ def run_tool_assisted_fix(
             kwargs["previous_response_id"] = previous_response_id
         else:
             kwargs["instructions"] = system_prompt
-        return client.responses.create(**kwargs)
+        with trace_span(
+            "llama_stack.responses.create",
+            span_type="CHAT_MODEL",
+            inputs=summarize_responses_request(
+                model=model_id,
+                input_payload=input_payload,
+                instructions=system_prompt if not previous_response_id else None,
+                previous_response_id=previous_response_id,
+                tools_count=len(tools),
+                turn=client_turns,
+            ),
+            model=model_id,
+        ) as trace:
+            response = client.responses.create(**kwargs)
+            trace.set_outputs(summarize_responses_response(response))
+            return response
 
     retries_left = max_context_retries
     client_turns = 0
@@ -331,10 +351,16 @@ def run_tool_assisted_fix(
                 except json.JSONDecodeError:
                     args = {}
                 if name in LOCAL_TOOL_NAMES:
-                    try:
-                        result_text = dispatch_local[name](**args)
-                    except Exception as e:
-                        result_text = f"error: {e}"
+                    with trace_span(
+                        "workspace.tool",
+                        span_type="TOOL",
+                        inputs={"name": name, "arguments": args},
+                    ) as tool_trace:
+                        try:
+                            result_text = dispatch_local[name](**args)
+                        except Exception as e:
+                            result_text = f"error: {e}"
+                        tool_trace.set_outputs({"output": result_text})
                 else:
                     result_text = f"error: unknown local tool {name!r}"
                 raw_len = len(result_text or "")

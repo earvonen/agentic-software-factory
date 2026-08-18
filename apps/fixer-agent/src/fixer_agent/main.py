@@ -21,6 +21,7 @@ from fixer_agent.connector_tools import (
 from fixer_agent.git_repo import GitSource, discover_git_source, owner_repo_from_clone_url, param_or_default
 
 from fixer_agent.llama_tools import run_tool_assisted_fix
+from fixer_agent.observability import init_mlflow, trace_span
 from fixer_agent.mcp_github import create_pull_request_via_mcp
 from fixer_agent.mcp_kubernetes import (
     IncidentContext,
@@ -191,15 +192,15 @@ def process_failed_run(
     client: LlamaStackClient,
     model_id: str,
     pr_summary: dict[str, Any],
-) -> None:
+) -> dict[str, Any]:
     ctx = build_incident_context_via_mcp(client, settings, model_id, pr_summary)
     if ctx.pipelinerun_name in ("", "unknown") or ctx.pipelinerun_uid in ("", "unknown"):
         logger.warning(
             "Refusing to process PipelineRun with unknown identity; will retry next poll"
         )
-        return
+        return {"status": "skipped", "reason": "unknown_identity"}
     if state.is_processed(ctx.pipelinerun_uid):
-        return
+        return {"status": "skipped", "reason": "already_processed", "pipelinerun": ctx.pipelinerun_name}
 
     # Prefer the hydrated PipelineRun (list summaries from MCP tables lack spec.params).
     src = None
@@ -247,7 +248,11 @@ def process_failed_run(
             ctx.pipelinerun_uid,
             {"reason": "no_git_metadata", "pipelinerun": ctx.pipelinerun_name},
         )
-        return
+        return {
+            "status": "skipped",
+            "reason": "no_git_metadata",
+            "pipelinerun": ctx.pipelinerun_name,
+        }
 
     ws = Path(settings.workspace_root) / ctx.pipelinerun_uid
     if ws.exists():
@@ -281,7 +286,10 @@ def process_failed_run(
             ctx.pipelinerun_uid,
             {"reason": "llm_error", "pipelinerun": ctx.pipelinerun_name},
         )
-        return
+        return {
+            "status": "llm_failed",
+            "pipelinerun": ctx.pipelinerun_name,
+        }
     finally:
         if ws.exists():
             try:
@@ -336,6 +344,13 @@ def process_failed_run(
             "pr_via": pr_via,
         },
     )
+    result: dict[str, Any] = {
+        "status": "completed",
+        "pipelinerun": ctx.pipelinerun_name,
+    }
+    if pr_url:
+        result["pull_request"] = pr_url
+    return result
 
 
 def run_forever(settings: Settings, state: StateStore) -> None:
@@ -385,7 +400,17 @@ def run_forever(settings: Settings, state: StateStore) -> None:
                 )
             for pr_obj in failed:
                 try:
-                    process_failed_run(settings, state, client, model_id, pr_obj)
+                    pr_name = ((pr_obj.get("metadata") or {}).get("name") or "?")
+                    with trace_span(
+                        "fixer.process_failed_run",
+                        span_type="AGENT",
+                        inputs={"pipelinerun": pr_name},
+                        pipelinerun=pr_name,
+                    ) as trace:
+                        result = process_failed_run(
+                            settings, state, client, model_id, pr_obj
+                        )
+                        trace.set_outputs(result)
                 except Exception:
                     name = ((pr_obj.get("metadata") or {}).get("name") or "?")
                     logger.exception("Failed processing PipelineRun %s; continuing poll", name)
@@ -430,6 +455,7 @@ def main() -> None:
         stream=sys.stderr,
     )
     settings = Settings()
+    init_mlflow("fixer-agent")
     if settings.github_token:
         logger.warning(
             "GITHUB_TOKEN is set but ignored: Fixer has no direct GitHub network access; "

@@ -248,6 +248,11 @@ apply_factory_agent_config() {
   local llama_url="${LLAMA_STACK_BASE_URL:-}"
   local event_handoff="${FACTORY_EVENT_HANDOFF:-}"
   local handoff_port="${FACTORY_HANDOFF_PORT:-}"
+  local mlflow_enabled="${FACTORY_MLFLOW_ENABLED:-}"
+  local mlflow_uri="${MLFLOW_TRACKING_URI:-}"
+  local mlflow_auth="${MLFLOW_TRACKING_AUTH:-}"
+  local mlflow_experiment="${MLFLOW_EXPERIMENT_NAME:-}"
+  local mlflow_insecure_tls="${MLFLOW_TRACKING_INSECURE_TLS:-}"
 
   _patch_configmap_data "${manifest}" "${tmp}" \
     "FACTORY_GIT_CLONE_URL=${clone_url}" \
@@ -256,12 +261,31 @@ apply_factory_agent_config() {
     "LLAMA_STACK_MODEL_ID=${model_id}" \
     "LLAMA_STACK_BASE_URL=${llama_url}" \
     "FACTORY_EVENT_HANDOFF=${event_handoff}" \
-    "FACTORY_HANDOFF_PORT=${handoff_port}"
+    "FACTORY_HANDOFF_PORT=${handoff_port}" \
+    "FACTORY_MLFLOW_ENABLED=${mlflow_enabled}" \
+    "MLFLOW_TRACKING_URI=${mlflow_uri}" \
+    "MLFLOW_TRACKING_AUTH=${mlflow_auth}" \
+    "MLFLOW_EXPERIMENT_NAME=${mlflow_experiment}" \
+    "MLFLOW_TRACKING_INSECURE_TLS=${mlflow_insecure_tls}"
 
   echo "==> Applying shared factory-agent-config" >&2
   # Server-side apply so ConfigMap data is fully replaced (drops stale keys from older deploys).
   oc apply --server-side --force-conflicts -f "${tmp}" -n "${namespace}"
   rm -f "${tmp}"
+}
+
+apply_mlflow_agent_rbac() {
+  local namespace="$1"
+  local enabled="${FACTORY_MLFLOW_ENABLED:-}"
+  case "${enabled,,}" in
+    1 | true | yes) ;;
+    *)
+      return 0
+      ;;
+  esac
+
+  echo "==> Applying MLflow RBAC for factory agent service accounts" >&2
+  oc apply -f "${ROOT}/deploy/mlflow-agent-rbac.yaml" -n "${namespace}"
 }
 
 build_spec_collector_image() {
@@ -540,6 +564,7 @@ apply_kubernetes_mcp_workload_rbac "${NAMESPACE}" "${WORKLOAD_NAMESPACE}"
 
 apply_shared_storage "${NAMESPACE}"
 apply_factory_agent_config "${NAMESPACE}"
+apply_mlflow_agent_rbac "${NAMESPACE}"
 
 echo "==> Restarting Llama Stack to pick up ConfigMap env (VLLM_URL, MCP URLs)" >&2
 oc rollout restart deployment/llamastack -n "${NAMESPACE}" >/dev/null 2>&1 || true

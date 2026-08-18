@@ -10,6 +10,7 @@ from llama_stack_client import LlamaStackClient
 from rummager_agent.config import Settings
 from rummager_agent.connector_tools import ConnectorInfo, list_connectors, resolve_connector
 from rummager_agent.k8s_text import parse_resource_document, resource_list_from_mcp_text
+from rummager_agent.observability import summarize_responses_response, trace_span
 
 logger = logging.getLogger(__name__)
 
@@ -111,14 +112,29 @@ def _call_tool(
     tool_name: str,
     kwargs: dict[str, Any],
     prompt: str,
+    *,
+    trace: bool = True,
 ) -> str:
     _require_responses_api(client)
-    response = client.responses.create(
-        model=model_id,
-        input=prompt,
-        tools=[_mcp_tool_for_responses(connector, tool_name)],
-        temperature=0,
-    )
+    with trace_span(
+        "llama_stack.mcp.invoke",
+        span_type="TOOL",
+        inputs={
+            "tool": tool_name,
+            "connector_id": connector.connector_id,
+            "prompt": prompt,
+        },
+        tool=tool_name,
+        connector_id=connector.connector_id,
+        trace=trace,
+    ) as trace_rec:
+        response = client.responses.create(
+            model=model_id,
+            input=prompt,
+            tools=[_mcp_tool_for_responses(connector, tool_name)],
+            temperature=0,
+        )
+        trace_rec.set_outputs(summarize_responses_response(response))
     logger.info("Llama Stack Responses API completed for tool %r", tool_name)
     for text in _collect_mcp_call_outputs(response, tool_name):
         if text.strip():
@@ -189,7 +205,7 @@ def list_pods_matching_label(
         f"Call the {tool} tool with these arguments: {json.dumps(kwargs)}"
     )
     try:
-        text = _call_tool(client, connector, model_id, tool, kwargs, prompt)
+        text = _call_tool(client, connector, model_id, tool, kwargs, prompt, trace=False)
     except RuntimeError as e:
         logger.warning("%s failed (%s); falling back to resources_list", tool, e)
         text = ""
@@ -207,7 +223,7 @@ def list_pods_matching_label(
             f"List Pod resources (apiVersion v1) in namespace {ns!r} with labelSelector {selector!r}. "
             f"Call the {tool} tool with these arguments: {json.dumps(kwargs)}"
         )
-        text = _call_tool(client, connector, model_id, tool, kwargs, prompt)
+        text = _call_tool(client, connector, model_id, tool, kwargs, prompt, trace=False)
         items = resource_list_from_mcp_text(text, default_namespace=ns)
 
     logger.info(

@@ -20,6 +20,7 @@ from scribe_agent.connector_tools import (
 from scribe_agent.git_repo import GitSource, git_source_from_clone_url
 from scribe_agent.handoff_client import notify_handoff
 from scribe_agent.llama_tools import run_tool_assisted_fix
+from scribe_agent.observability import init_mlflow, trace_span
 from scribe_agent.mcp_github import (
     create_issue_via_mcp,
     get_file_contents_via_mcp,
@@ -380,7 +381,7 @@ def process_text_file(
     txt_path: Path,
     content: str,
     content_sha256: str,
-) -> None:
+) -> dict[str, Any]:
     ws = Path(settings.workspace_root) / f"scribe-{content_sha256[:24]}"
     if ws.exists():
         shutil.rmtree(ws)
@@ -428,7 +429,10 @@ def process_text_file(
                         "source_path": str(txt_path.resolve()),
                     },
                 )
-                return
+                return {
+                    "source": txt_path.name,
+                    "status": "llm_failed",
+                }
 
             logger.info("Model reply (excerpt): %s", model_reply[:2000])
             raw_planned = _parse_issue_plan(model_reply)
@@ -448,7 +452,11 @@ def process_text_file(
                         "model_excerpt": model_reply[:8000],
                     },
                 )
-                return
+                return {
+                    "source": txt_path.name,
+                    "status": "no_issues_parsed",
+                    "issues_created": 0,
+                }
 
             planned, evidence_problems = _verify_and_filter_planned_issues(
                 settings,
@@ -481,7 +489,11 @@ def process_text_file(
                         "model_excerpt": model_reply[:8000],
                     },
                 )
-                return
+                return {
+                    "source": txt_path.name,
+                    "status": "evidence_verification_failed",
+                    "issues_created": 0,
+                }
     finally:
         if ws.exists():
             try:
@@ -500,7 +512,11 @@ def process_text_file(
                 "model_excerpt": model_reply[:8000],
             },
         )
-        return
+        return {
+            "source": txt_path.name,
+            "status": "no_verified_issues",
+            "issues_created": 0,
+        }
 
     agent_label = settings.agent_implementation_label.strip() or "agent"
     created_urls: list[str] = []
@@ -558,7 +574,12 @@ def process_text_file(
                     "failed_title": title,
                 },
             )
-            return
+            return {
+                "source": txt_path.name,
+                "status": "create_issue_failed",
+                "issues_created": len(created_urls),
+                "issue_urls": created_urls,
+            }
 
     state.mark_content_processed(
         content_sha256,
@@ -568,6 +589,12 @@ def process_text_file(
             "issue_urls": created_urls,
         },
     )
+    return {
+        "source": txt_path.name,
+        "status": "completed",
+        "issues_created": len(created_urls),
+        "issue_urls": created_urls,
+    }
 
 
 
@@ -632,7 +659,16 @@ def run_forever(settings: Settings, state: StateStore) -> None:
 
             for path, text, h in pending:
                 logger.info("Processing %s (sha256=%s...)", path, h[:12])
-                process_text_file(settings, state, client, model_id, src, path, text, h)
+                with trace_span(
+                    "scribe.process_text_file",
+                    span_type="AGENT",
+                    inputs={"source": path.name, "sha256": h[:12]},
+                    source=path.name,
+                ) as trace:
+                    result = process_text_file(
+                        settings, state, client, model_id, src, path, text, h
+                    )
+                    trace.set_outputs(result)
         except Exception:
             logger.exception("Poll iteration failed")
 
@@ -646,6 +682,7 @@ def main() -> None:
         stream=sys.stderr,
     )
     settings = Settings()
+    init_mlflow("scribe-agent")
     if settings.github_token:
         logger.warning(
             "GITHUB_TOKEN is set but ignored: Scribe has no direct GitHub network access; "

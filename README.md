@@ -161,6 +161,11 @@ Before running the install script, ensure you have:
    | `FACTORY_HANDOFF_PORT` | No | Handoff listen/target port (default `8090`) |
    | `DEVELOPER_HANDOFF_URL` | No | Scribe → Developer notify URL when handoff is on |
    | `REVIEW_HANDOFF_URL` | No | Developer → Review notify URL when handoff is on |
+   | `FACTORY_MLFLOW_ENABLED` | No | When `true`, agents emit GenAI traces to MLflow (requires RHOAI MLflow on cluster) |
+   | `MLFLOW_TRACKING_URI` | No | MLflow tracking URL (in-cluster: `https://mlflow.redhat-ods-applications.svc:8443`) |
+   | `MLFLOW_TRACKING_AUTH` | No | Auth mode (default `kubernetes-namespaced`) |
+   | `MLFLOW_EXPERIMENT_NAME` | No | Experiment name (default `agentic-software-factory`) |
+   | `MLFLOW_TRACKING_INSECURE_TLS` | No | Set `true` for in-cluster MLflow with cluster-signed TLS |
    | `LLAMA_STACK_MODEL_ID` | No | Optional model pin for all agents (else first model from Llama Stack) |
    | `DEVELOPER_GIT_CLONE_URL` | No | Legacy alias → written into `FACTORY_GIT_CLONE_URL` when unset |
    | `DEVELOPER_GIT_BRANCH` | No | Legacy alias → written into `FACTORY_GIT_BRANCH` when unset |
@@ -185,7 +190,7 @@ Before running the install script, ensure you have:
    ./deploy/deploy.sh
    ```
 
-   The deploy script applies the AI gateway (Llama Stack + MCP servers; MCP connectors come from `config.yaml`) with your `GITHUB_PAT` and `VLLM_URL`, applies shared `factory-agent-config`, provisions the shared requirements PVC, builds and deploys the **spec collector** (unless `BUILD_SPEC_COLLECTOR=0`), builds and deploys the **Scribe** agent (unless `BUILD_SCRIBE_AGENT=0`), builds and deploys the **Developer** agent (unless `BUILD_DEVELOPER_AGENT=0`), builds and deploys the **Review** agent (unless `BUILD_REVIEW_AGENT=0`), builds and deploys the **Fixer** agent (unless `BUILD_FIXER_AGENT=0`), and builds and deploys the **Rummager** agent (unless `BUILD_RUMMAGER_AGENT=0`). Optional agent egress NetworkPolicies live in `deploy/agent-network-policies.yaml` (apply manually; see `docs/known-gaps.md`). Point agents at any GitHub app via `FACTORY_GIT_CLONE_URL` (or legacy `DEVELOPER_GIT_CLONE_URL`; see [Sample / BYO workload](docs/sample-workload.md)); Fixer watches Tekton `PipelineRun`s via `FIXER_PIPELINE_NAME` (namespace from `FACTORY_WATCH_NAMESPACE`); Rummager watches labeled pods via `RUMMAGER_POD_LABEL_*`.
+   The deploy script applies the AI gateway (Llama Stack + MCP servers; MCP connectors come from `config.yaml`) with your `GITHUB_PAT` and `VLLM_URL`, applies shared `factory-agent-config`, provisions the shared requirements PVC, builds and deploys the **spec collector** (unless `BUILD_SPEC_COLLECTOR=0`), builds and deploys the **Scribe** agent (unless `BUILD_SCRIBE_AGENT=0`), builds and deploys the **Developer** agent (unless `BUILD_DEVELOPER_AGENT=0`), builds and deploys the **Review** agent (unless `BUILD_REVIEW_AGENT=0`), builds and deploys the **Fixer** agent (unless `BUILD_FIXER_AGENT=0`), and builds and deploys the **Rummager** agent (unless `BUILD_RUMMAGER_AGENT=0`). When `FACTORY_MLFLOW_ENABLED=true`, `deploy.sh` also applies `deploy/mlflow-agent-rbac.yaml` so agent service accounts can write traces. Optional agent egress NetworkPolicies live in `deploy/agent-network-policies.yaml` (apply manually; see `docs/known-gaps.md`). Point agents at any GitHub app via `FACTORY_GIT_CLONE_URL` (or legacy `DEVELOPER_GIT_CLONE_URL`; see [Sample / BYO workload](docs/sample-workload.md)); Fixer watches Tekton `PipelineRun`s via `FIXER_PIPELINE_NAME` (namespace from `FACTORY_WATCH_NAMESPACE`); Rummager watches labeled pods via `RUMMAGER_POD_LABEL_*`.
 
 ### Validating the deployment
 
@@ -218,7 +223,7 @@ Before running the install script, ensure you have:
    oc get route redhat-screensaver -n agentic-software-factory -o jsonpath='{.spec.host}{"\n"}'
    ```
 
-4. Confirm the **Developer** agent opens a pull request for each labeled issue (`oc logs -l app=developer-agent -n agentic-software-factory`).
+4. Confirm the **Developer** agent opens a pull request for each labeled issue (`oc logs -l app=developer-agent -n agentic-software-factory`). To exercise the full Scribe → Developer → Review path from the CLI (with `FACTORY_EVENT_HANDOFF=true`), run `./scripts/submit-test-spec.sh` — it POSTs a unique spec to the spec-collector Route.
 
 5. Confirm the **Review** agent merges each PR that matches its linked issue (`oc logs -l app=review-agent -n agentic-software-factory`). A multi-feature note should produce multiple issues and PRs; Review processes them independently.
 
@@ -234,6 +239,20 @@ Before running the install script, ensure you have:
    ```
 
 8. Confirm the **Rummager** agent files a GitHub issue when error lines appear in demo application logs (queried via **Kubernetes MCP** through the gateway; `oc logs -l app=rummager-agent -n agentic-software-factory`).
+
+9. **Optional — MLflow tracing:** With RHOAI MLflow enabled on the cluster, set `FACTORY_MLFLOW_ENABLED=true`, `MLFLOW_TRACKING_URI`, and `MLFLOW_TRACKING_INSECURE_TLS=true` (for in-cluster TLS) in `deploy/.env`, then redeploy. Submit a spec via the UI or `./scripts/submit-test-spec.sh`. Open the MLflow UI (from your `MLflow` CR `status.url`) and search experiment `agentic-software-factory`.
+
+   Each agent emits **one trace per business outcome** (not one trace per poll tick). Poll discovery (`list` issues, PRs, PipelineRuns, or pods) is intentionally untraced; MCP and LLM steps nest under the work-unit root span:
+
+   | Agent | Root span | One trace covers |
+   |-------|-----------|------------------|
+   | Scribe | `scribe.process_text_file` | One spec `.txt` → issue(s) created |
+   | Developer | `developer.process_issue` | One GitHub issue → PR (includes handoff `issue_read`) |
+   | Review | `review.process_pull` | One PR → verdict / merge |
+   | Fixer | `fixer.process_failed_run` | One failed `PipelineRun` → fix PR |
+   | Rummager | `rummager.inspect_pod` | One pod inspection → optional incident / issue |
+
+   Traces are tagged `factory.agent` (e.g. `scribe-agent`) and the request preview starts with `agent=<name>` for UI search. Filter examples: `tag.factory.agent = 'developer-agent'`. Root span outputs include outcome metadata (issue URLs, PR links, merge verdict, `status=no_error`, and similar).
 
 ### Delete
 
@@ -264,9 +283,12 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 │   ├── deploy.sh                  # Deploy full stack (requires GITHUB_PAT, VLLM_URL)
 │   ├── delete.sh                  # Delete the factory namespace
 │   ├── factory-agent-config.yaml  # Shared agent settings (repo, branch, namespace, Llama Stack URL)
+│   ├── mlflow-agent-rbac.yaml     # MLflow RoleBindings for agent service accounts (when tracing on)
 │   ├── agent-network-policies.yaml # Optional agent egress (apply manually)
 │   ├── requirements-pvc.yaml      # Shared PVC for spec-collector + Scribe
 │   └── env.example                # Copy to deploy/.env (gitignored)
+├── scripts/
+│   └── submit-test-spec.sh        # POST a test spec to spec-collector (e2e Scribe→Developer→Review)
 ├── docs/
 │   ├── images/                    # Architecture diagrams and screenshots
 │   ├── known-gaps.md              # Level 2 catalog backlog / remaining gaps
@@ -296,6 +318,7 @@ This removes all factory workloads in that namespace (agents, demo app, Llama St
 | **Review** | Open PRs → merge when spec matches | Uses the gateway for PR/issue context and merge; no git clone. |
 | **Fixer** | Failed Tekton runs → fix PR | Uses the gateway for RCA, **Kubernetes MCP** (Tekton/pipeline status), and **GitHub MCP** (fix pull request) |
 | **Rummager** | Error logs → GitHub issues | Uses the gateway for RCA, **Kubernetes MCP** (application logs), and **GitHub MCP** (issue filing) |
+| **MLflow observability** | GenAI traces (optional) | When `FACTORY_MLFLOW_ENABLED=true`, all five agents emit nested spans to the RHOAI MLflow tracking server—one trace per outcome with `factory.agent` tags. Implemented in each agent's `observability.py`. |
 | **Sample / BYO app** | External GitHub workload | **Not in this repo.** Configure `FACTORY_GIT_CLONE_URL`; deploy the running UI from that app’s own manifests. See [docs/sample-workload.md](docs/sample-workload.md). |
 
 Except for the Scribe agent's read of the shared PV, no agent accesses cluster resources locally. The gateway consolidates **LLM** access and **MCP connectors** (`github`, `openshift` in stack config; agents may reference them via ids like `mcp-github`) so each agent shares the same inference endpoint. Deploy and configure the gateway first; agents depend on it at runtime.

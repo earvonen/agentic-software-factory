@@ -12,6 +12,7 @@ dependencies = [
     "llama-stack-client>=0.7.0",
     "httpx>=0.27.0",
     "pydantic-settings>=2.2.0",
+    "mlflow[kubernetes]>=2.18.0",
 ]
 
 [project.scripts]

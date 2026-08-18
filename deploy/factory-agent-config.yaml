@@ -16,3 +16,9 @@ data:
   # When "true", Developer/Review wait for HTTP handoff (no work polling). Default off.
   FACTORY_EVENT_HANDOFF: "false"
   FACTORY_HANDOFF_PORT: "8090"
+  # MLflow GenAI tracing (opt-in). Requires RHOAI MLflow CR on the cluster (not created by deploy.sh).
+  FACTORY_MLFLOW_ENABLED: "false"
+  MLFLOW_TRACKING_URI: ""
+  MLFLOW_TRACKING_AUTH: "kubernetes-namespaced"
+  MLFLOW_EXPERIMENT_NAME: "agentic-software-factory"
+  MLFLOW_TRACKING_INSECURE_TLS: "false"

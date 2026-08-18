@@ -9,6 +9,7 @@ from typing import Any
 from llama_stack_client import LlamaStackClient
 
 from fixer_agent.config import Settings
+from fixer_agent.observability import summarize_responses_response, trace_span
 from fixer_agent.connector_tools import ConnectorInfo, list_connectors, resolve_connector
 from fixer_agent.k8s_text import parse_resource_document, resource_list_from_mcp_text
 
@@ -302,14 +303,29 @@ def _invoke_mcp_tool_via_responses(
     model_id: str,
     tool: str,
     prompt: str,
+    *,
+    trace: bool = True,
 ) -> Any:
     _require_responses_api(client)
-    response = client.responses.create(
-        model=model_id,
-        input=prompt,
-        tools=[_mcp_tool_for_responses(connector, tool)],
-        temperature=0,
-    )
+    with trace_span(
+        "llama_stack.mcp.invoke",
+        span_type="TOOL",
+        inputs={
+            "tool": tool,
+            "connector_id": connector.connector_id,
+            "prompt": prompt,
+        },
+        tool=tool,
+        connector_id=connector.connector_id,
+        trace=trace,
+    ) as tr:
+        response = client.responses.create(
+            model=model_id,
+            input=prompt,
+            tools=[_mcp_tool_for_responses(connector, tool)],
+            temperature=0,
+        )
+        tr.set_outputs(summarize_responses_response(response))
     logger.info("Llama Stack Responses API completed for tool %r", tool)
     return response
 
@@ -328,8 +344,12 @@ def _call_tool(
     tool_name: str,
     kwargs: dict[str, Any],
     prompt: str,
+    *,
+    trace: bool = True,
 ) -> str:
-    response = _invoke_mcp_tool_via_responses(client, connector, model_id, tool_name, prompt)
+    response = _invoke_mcp_tool_via_responses(
+        client, connector, model_id, tool_name, prompt, trace=trace
+    )
     return _first_mcp_output_text(_collect_mcp_call_outputs(response, tool_name))
 
 
@@ -485,7 +505,7 @@ def list_failed_pipelineruns(
         f"List Tekton PipelineRun resources in namespace {settings.kubernetes_namespace!r}. "
         f"Call the {tool} tool with these arguments: {json.dumps(kwargs)}"
     )
-    text = _call_tool(client, connector, model_id, tool, kwargs, prompt)
+    text = _call_tool(client, connector, model_id, tool, kwargs, prompt, trace=False)
     # kubectl-mcp resources_list returns a kubectl table (not JSON); synthesize then hydrate.
     items = resource_list_from_mcp_text(
         text,

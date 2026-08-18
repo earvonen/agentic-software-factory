@@ -9,6 +9,10 @@ from typing import Any
 from llama_stack_client import LlamaStackClient
 
 from scribe_agent.config import Settings
+from scribe_agent.observability import (
+    summarize_responses_response,
+    trace_span,
+)
 from scribe_agent.connector_tools import (
     ConnectorInfo,
     list_connectors,
@@ -101,12 +105,24 @@ def _invoke_mcp_tool_via_responses(
     prompt: str,
 ) -> Any:
     _require_responses_api(client)
-    response = client.responses.create(
-        model=model_id,
-        input=prompt,
-        tools=[_mcp_tool_for_responses(connector, tool)],
-        temperature=0,
-    )
+    with trace_span(
+        "llama_stack.mcp.invoke",
+        span_type="TOOL",
+        inputs={
+            "tool": tool,
+            "connector_id": connector.connector_id,
+            "prompt": prompt,
+        },
+        tool=tool,
+        connector_id=connector.connector_id,
+    ) as trace:
+        response = client.responses.create(
+            model=model_id,
+            input=prompt,
+            tools=[_mcp_tool_for_responses(connector, tool)],
+            temperature=0,
+        )
+        trace.set_outputs(summarize_responses_response(response))
     logger.info("Llama Stack Responses API completed for tool %r", tool)
     return response
 

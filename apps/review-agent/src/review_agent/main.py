@@ -20,6 +20,7 @@ from review_agent.handoff_server import HandoffQueue, start_handoff_server
 from review_agent.issue_refs import extract_linked_issue_numbers
 from review_agent.json_util import parse_json_loose
 from review_agent.llama_tools import run_tool_assisted_fix
+from review_agent.observability import init_mlflow, trace_span
 from review_agent.mcp_github import GitHubMcpClient
 from review_agent.state_store import ReviewStateStore
 
@@ -258,6 +259,21 @@ def _pull_number_from_summary(pr_summary: dict[str, Any]) -> int | None:
     return None
 
 
+def _pull_review_result(
+    pull: int | None,
+    outcome: str,
+    *,
+    merged: bool | None = None,
+    verdict: str | None = None,
+) -> dict[str, Any]:
+    result: dict[str, Any] = {"pull": pull, "outcome": outcome}
+    if merged is not None:
+        result["merged"] = merged
+    if verdict is not None:
+        result["verdict"] = verdict
+    return result
+
+
 def process_pull(
     settings: Settings,
     state: ReviewStateStore,
@@ -267,11 +283,11 @@ def process_pull(
     owner: str,
     repo: str,
     pr_summary: dict[str, Any],
-) -> None:
+) -> dict[str, Any]:
     pr_number = _pull_number_from_summary(pr_summary)
     if pr_number is None:
         logger.warning("Skipping list entry with no PR number: %s", pr_summary)
-        return
+        return _pull_review_result(None, "skipped_no_number")
 
     full = gh.get_pull(owner, repo, pr_number)
     head = full.get("head") if isinstance(full.get("head"), dict) else {}
@@ -279,7 +295,7 @@ def process_pull(
 
     if not head_sha:
         logger.warning("PR #%s has no head.sha from MCP; skipping", pr_number)
-        return
+        return _pull_review_result(pr_number, "skipped_no_head_sha")
 
     if state.should_skip_pr(pr_number, head_sha):
         logger.debug(
@@ -287,17 +303,17 @@ def process_pull(
             pr_number,
             head_sha[:7],
         )
-        return
+        return _pull_review_result(pr_number, "skipped_terminal")
 
     is_draft = full.get("draft")
     if is_draft is None:
         is_draft = full.get("isDraft")
     if is_draft:
         logger.info("PR #%s is draft; skipping", pr_number)
-        return
+        return _pull_review_result(pr_number, "skipped_draft")
 
     if not _mergeability_allows_review(full, pr_number):
-        return
+        return _pull_review_result(pr_number, "skipped_not_mergeable")
 
     title = str(full.get("title") or "")
     body = str(full.get("body") or "")
@@ -310,7 +326,7 @@ def process_pull(
             "skipped_no_issue",
             {"detail": "No #issue or closing keyword in PR title/body"},
         )
-        return
+        return _pull_review_result(pr_number, "skipped_no_issue")
 
     issue: dict[str, Any] | None = None
     issue_n: int | None = None
@@ -361,7 +377,7 @@ def process_pull(
             "llm_error",
             {"detail": f"files_fetch_failed: {e}"},
         )
-        return
+        return _pull_review_result(pr_number, "llm_error")
 
     files_section = _build_files_prompt_section(
         files,
@@ -407,7 +423,7 @@ def process_pull(
     except Exception:
         logger.exception("Llama Stack run failed for PR #%s", pr_number)
         state.record_outcome(pr_number, head_sha, "llm_error", {"detail": "llm_exception"})
-        return
+        return _pull_review_result(pr_number, "llm_error")
     finally:
         if ws.exists():
             try:
@@ -429,7 +445,7 @@ def process_pull(
             "llm_error",
             {"model_excerpt": model_reply[:8000], "parse_detail": reason},
         )
-        return
+        return _pull_review_result(pr_number, "llm_error", verdict=reason)
 
     if not addresses:
         logger.info("PR #%s rejected by model: %s", pr_number, reason)
@@ -439,7 +455,7 @@ def process_pull(
             "rejected",
             {"reason": reason},
         )
-        return
+        return _pull_review_result(pr_number, "rejected", merged=False, verdict=reason)
 
     if settings.dry_run_no_merge:
         logger.info("REVIEW_DRY_RUN_NO_MERGE: would merge PR #%s (%s)", pr_number, reason)
@@ -449,7 +465,9 @@ def process_pull(
             "dry_run_would_merge",
             {"reason": reason},
         )
-        return
+        return _pull_review_result(
+            pr_number, "dry_run_would_merge", merged=False, verdict=reason
+        )
 
     try:
         merge_result = gh.merge_pull(
@@ -465,6 +483,7 @@ def process_pull(
             "merged",
             {"merge_result": merge_result, "reason": reason},
         )
+        return _pull_review_result(pr_number, "merged", merged=True, verdict=reason)
     except Exception:
         logger.exception("Merge failed for PR #%s", pr_number)
         state.record_outcome(
@@ -473,6 +492,7 @@ def process_pull(
             "merge_failed",
             {"reason": reason},
         )
+        return _pull_review_result(pr_number, "merge_failed", merged=False, verdict=reason)
 
 
 def run_forever(settings: Settings, state: ReviewStateStore) -> None:
@@ -539,16 +559,27 @@ def _run_poll_loop(
                 )
 
             for pr_summary in pulls:
-                process_pull(
-                    settings,
-                    state,
-                    client,
-                    model_id,
-                    gh,
-                    owner,
-                    repo,
-                    pr_summary,
-                )
+                pr_num = pr_summary.get("number") if isinstance(pr_summary, dict) else None
+                with trace_span(
+                    "review.process_pull",
+                    span_type="AGENT",
+                    inputs={
+                        "pull": pr_num,
+                        "repository": f"{owner}/{repo}",
+                    },
+                    pull=pr_num,
+                ) as trace:
+                    result = process_pull(
+                        settings,
+                        state,
+                        client,
+                        model_id,
+                        gh,
+                        owner,
+                        repo,
+                        pr_summary,
+                    )
+                    trace.set_outputs(result)
         except Exception:
             logger.exception("Poll iteration failed")
 
@@ -585,16 +616,23 @@ def _run_handoff_loop(
         pr_summary = {"number": work.number}
         logger.info("Handoff: processing pull request #%s", work.number)
         try:
-            process_pull(
-                settings,
-                state,
-                client,
-                model_id,
-                gh,
-                owner,
-                repo,
-                pr_summary,
-            )
+            with trace_span(
+                "review.process_pull",
+                span_type="AGENT",
+                inputs={"pull": work.number, "handoff": True},
+                pull=work.number,
+            ) as trace:
+                result = process_pull(
+                    settings,
+                    state,
+                    client,
+                    model_id,
+                    gh,
+                    owner,
+                    repo,
+                    pr_summary,
+                )
+                trace.set_outputs(result)
         except Exception:
             logger.exception("Handoff processing failed for PR #%s", work.number)
 
@@ -606,6 +644,7 @@ def main() -> None:
         stream=sys.stderr,
     )
     settings = Settings()
+    init_mlflow("review-agent")
     if settings.github_token:
         logger.warning(
             "GITHUB_TOKEN is set but ignored: Review has no direct GitHub network access; "
